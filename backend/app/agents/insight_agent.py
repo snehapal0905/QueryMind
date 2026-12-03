@@ -117,7 +117,8 @@ def make_insight_agent(ctx: RunContext):
         final = (state.get("sql") or {}).get("final")
         if final:
             findings += sql_findings(state["question"], final)
-            chart = chart_from_sql(final["result"], state["question"])
+            title = (state.get("plan") or {}).get("sql_question") or state["question"]
+            chart = chart_from_sql(final["result"], title[:1].upper() + title[1:])
             if chart:
                 charts.append(chart)
         ml_f, recs, limits = ml_findings(state.get("ml_results") or {})

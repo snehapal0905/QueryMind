@@ -46,6 +46,8 @@ def charts_from_ml(ml: dict) -> list[dict]:
                        "x_label": "PC1", "y_label": "PC2", "data": c["projection"]})
     if "anomaly_detection" in ml:
         a = ml["anomaly_detection"]
-        charts.append({"type": "bar", "title": "Isolation Forest anomaly score distribution", "x_label": "score bin",
-                       "y_label": "rows", "data": [{"x": str(i), "y": v} for i, v in enumerate(a["score_distribution"])]})
+        if a["top_drivers"]:
+            charts.append({"type": "hbar", "title": "What makes flagged rows unusual (share of anomalies with an extreme value)",
+                           "x_label": "feature", "y_label": "share of anomalies",
+                           "data": [{"x": d["feature"], "y": d["share_of_anomalies"]} for d in a["top_drivers"]]})
     return charts
