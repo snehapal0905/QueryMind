@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Secrets
+.env
+*.env.local
+
+# Runtime data (uploads, vector store, app db, reports)
+backend/storage/
+storage/
+*.duckdb
+*.duckdb.wal
+*.sqlite3
+*.db
+
+# Node
+node_modules/
+frontend/dist/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
