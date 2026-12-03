@@ -52,6 +52,14 @@ export default function AnswerCard({ result }) {
         </div>
       )}
 
+      {result.ml_results?.anomaly_detection?.anomalies?.length > 0 && (
+        <div className="card p-4">
+          <div className="mb-2 text-sm font-semibold">Most suspicious rows — and why</div>
+          <DataTable columns={['row', 'anomaly score', 'Isolation Forest + LOF agree', 'why it is unusual']}
+            rows={result.ml_results.anomaly_detection.anomalies.slice(0, 8).map((a) => [a.row, a.score, a.confirmed_by_lof ? 'yes' : '—', a.reasons.join('; ') || 'unusual combination of values'])} />
+        </div>
+      )}
+
       {result.charts?.length > 0 && (
         <div className="grid gap-4 lg:grid-cols-2">{result.charts.map((c, i) => <ChartFromSpec key={i} spec={c} />)}</div>
       )}
