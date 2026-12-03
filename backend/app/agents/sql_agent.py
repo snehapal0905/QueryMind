@@ -17,10 +17,15 @@ from app.sql.executor import safe_execute
 from app.sql.generator import generate_sql
 
 
+def sql_question(state: AgentState) -> str:
+    """The planner may rewrite broad requests ("analyse this dataset") into a concrete SQL question."""
+    return (state.get("plan") or {}).get("sql_question") or state["question"]
+
+
 def make_retriever(ctx: RunContext):
     def retriever(state: AgentState) -> dict:
         t0 = time.perf_counter()
-        context = retrieval.build_context(ctx.dataset.id, state["question"])
+        context = retrieval.build_context(ctx.dataset.id, sql_question(state))
         found = [h.get("column_name") or h["content_type"] for h in context["hits"][:5]]
         summary = f"Retrieved {len(context['hits'])} chunks (hybrid dense+BM25, RRF): {', '.join(map(str, found))}"
         if context["examples"]:
@@ -33,7 +38,7 @@ def make_sql_agent(ctx: RunContext):
     def sql_agent(state: AgentState) -> dict:
         t0 = time.perf_counter()
         ds = ctx.dataset
-        gen = generate_sql(state["question"], ds.table_name, ds.profile, state.get("rag_context", {}))
+        gen = generate_sql(sql_question(state), ds.table_name, ds.profile, state.get("rag_context", {}))
         attempt = {"sql": gen["sql"], "explanation": gen["explanation"], "generator": gen["generator"]}
         return {"sql": {"attempts": [attempt], "final": None}, "sql_retries": 0,
                 "trace": step("SQL Agent", f"Generated SQL with {gen['generator']}", t0, detail=attempt)}
@@ -54,14 +59,14 @@ def make_validator(ctx: RunContext):
         sql_state = dict(state["sql"])
         attempts = list(sql_state["attempts"])
         current = dict(attempts[-1])
-        out = safe_execute(ctx.db, ctx.dataset, current["sql"], state["question"], ctx.agent_run_id)
+        out = safe_execute(ctx.db, ctx.dataset, current["sql"], sql_question(state), ctx.agent_run_id)
         errors = out["errors"] or (_sanity(out["result"]) if out["ok"] else [])
         current.update(sql=out["sql"], ok=not errors, errors=errors, result=out["result"])
         attempts[-1] = current
         sql_state["attempts"] = attempts
         if not errors:
             sql_state["final"] = current
-            ingestion.remember_example(ctx.dataset, state["question"], out["sql"])  # Vanna-style memory
+            ingestion.remember_example(ctx.dataset, sql_question(state), out["sql"])  # Vanna-style memory
             r = out["result"]
             msg = f"Valid read-only query; {r['row_count']} row(s) in {r['execution_ms']} ms"
             return {"sql": sql_state, "trace": step("Result Validator", msg, t0, detail={"sql": out["sql"]})}
@@ -80,7 +85,7 @@ def make_repair(ctx: RunContext):
         last = sql_state["attempts"][-1]
         retries = state.get("sql_retries", 0) + 1
         # First repair asks the LLM to fix its own SQL; the last one uses the deterministic generator.
-        gen = generate_sql(state["question"], ds.table_name, ds.profile, state.get("rag_context", {}),
+        gen = generate_sql(sql_question(state), ds.table_name, ds.profile, state.get("rag_context", {}),
                            previous_sql=last["sql"], errors=last["errors"],
                            force_rules=retries >= MAX_SQL_RETRIES or last.get("generator") == "rule-based")
         attempt = {"sql": gen["sql"], "explanation": gen["explanation"], "generator": gen["generator"]}

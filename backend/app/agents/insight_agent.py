@@ -1,0 +1,140 @@
+"""Insight agent: convert verified outputs into findings, each with its evidence.
+
+Findings are built deterministically from the numbers (so every claim is traceable).
+If an LLM is configured it writes a short executive summary *from those findings
+only*; the Reviewer then checks that summary's numbers against the evidence.
+"""
+from __future__ import annotations
+
+import json
+import time
+
+from app.agents.charts import chart_from_sql, charts_from_ml
+from app.agents.context import RunContext
+from app.agents.state import AgentState, step
+from app.llm import client as llm
+
+
+def fmt(v) -> str:
+    if isinstance(v, float):
+        if abs(v) >= 1000:
+            return f"{v:,.2f}"
+        return f"{v:.4g}" if abs(v) < 1 else f"{v:,.2f}"
+    if isinstance(v, int):
+        return f"{v:,}"
+    return str(v)
+
+
+def sql_findings(question: str, final: dict) -> list[dict]:
+    res = final["result"]
+    cols, rows = res["columns"], res["rows"]
+    out = []
+    if not rows:
+        return out
+    if len(cols) == 1 or len(rows) == 1:
+        pairs = ", ".join(f"{c} = {fmt(v)}" for c, v in zip(cols, rows[0]))
+        out.append({"finding": f"Answer: {pairs}.", "evidence": "SQL result", "source": "sql"})
+        return out
+    label, value = cols[0], cols[-1]
+    nums = [r[-1] for r in rows if isinstance(r[-1], (int, float))]
+    is_time = isinstance(rows[0][0], str) and len(rows[0][0]) >= 10 and rows[0][0][4] == "-"
+    top = rows[0]
+    if is_time:
+        peak = max(rows, key=lambda r: r[-1] if r[-1] is not None else float("-inf"))
+        low = min(rows, key=lambda r: r[-1] if r[-1] is not None else float("inf"))
+        out.append({"finding": f"Peak {label}: {str(peak[0])[:10]} with {value} = {fmt(peak[-1])}.",
+                    "evidence": f"max over {len(rows)} periods", "source": "sql"})
+        out.append({"finding": f"Lowest {label}: {str(low[0])[:10]} with {value} = {fmt(low[-1])}.",
+                    "evidence": f"min over {len(rows)} periods", "source": "sql"})
+    else:
+        additive = not value.startswith(("avg", "max", "min")) and not value.endswith("rate")
+        share = f" ({top[-1] / sum(nums) * 100:.1f}% of the total shown)" if additive and sum(nums) else ""
+        out.append({"finding": f"{fmt(top[0])} ranks first on {value} with {fmt(top[-1])}{share}.",
+                    "evidence": f"row 1 of {len(rows)}", "source": "sql"})
+        if len(rows) >= 2 and isinstance(rows[-1][-1], (int, float)) and rows[-1][-1]:
+            ratio = top[-1] / rows[-1][-1]
+            out.append({"finding": f"{fmt(rows[-1][0])} is last with {fmt(rows[-1][-1])}; "
+                                   f"the gap between first and last is {ratio:.1f}x.",
+                        "evidence": f"row {len(rows)} of {len(rows)}", "source": "sql"})
+    return out
+
+
+def ml_findings(ml: dict) -> tuple[list[dict], list[str], list[str]]:
+    findings, recs, limits = [], [], []
+    if "prediction" in ml:
+        p = ml["prediction"]
+        m = p["best_metrics"]
+        if p["task"] == "classification":
+            metric_txt = f"F1 {fmt(m['f1'])}, recall {fmt(m['recall'])}, ROC-AUC {fmt(m.get('roc_auc'))}"
+        else:
+            metric_txt = f"R² {fmt(m['r2'])}, MAE {fmt(m['mae'])}, RMSE {fmt(m['rmse'])}"
+        findings.append({"finding": f"Best model for {p['target']}: {p['best_model']} ({metric_txt} on held-out test data).",
+                         "evidence": p["selection_reason"], "source": "ml"})
+        drivers = [f["feature"] for f in p["feature_importance"][:3] if (f["importance"] or 0) > 0]
+        if drivers:
+            findings.append({"finding": f"Strongest drivers of {p['target']}: {', '.join(drivers)}.",
+                             "evidence": "permutation importance on the test split", "source": "ml"})
+            recs.append(f"Focus retention / pricing actions on the segments defined by {drivers[0]}.")
+        limits.append("Feature importance shows association, not causation.")
+    if "anomaly_detection" in ml:
+        a = ml["anomaly_detection"]
+        findings.append({"finding": f"{a['isolation_forest_count']:,} of {a['rows_scanned']:,} rows ({a['anomaly_pct']}%) are unusual; "
+                                    f"{a['high_confidence_count']} are confirmed by both Isolation Forest and LOF.",
+                         "evidence": f"contamination = {a['contamination']}", "source": "ml"})
+        if a["anomalies"] and a["anomalies"][0]["reasons"]:
+            findings.append({"finding": "Most anomalous row: " + "; ".join(a["anomalies"][0]["reasons"]) + ".",
+                             "evidence": f"row {a['anomalies'][0]['row']}, score {a['anomalies'][0]['score']}", "source": "ml"})
+        if a["top_drivers"]:
+            recs.append(f"Review flagged records first where {a['top_drivers'][0]['feature']} is extreme.")
+        limits.append("Anomalies are statistical outliers, not confirmed fraud; they need human review.")
+    if "clustering" in ml:
+        c = ml["clustering"]
+        segs = "; ".join(f"#{x['cluster']} ({x['share_pct']}%): {x['label']}" for x in c["clusters"])
+        findings.append({"finding": f"Found {c['best_k']} segments — {segs}.", "evidence": c["selection_reason"], "source": "ml"})
+        recs.append("Tailor offers to each segment's defining traits.")
+    if "forecasting" in ml:
+        f = ml["forecasting"]
+        nxt = f["forecast"][0]
+        findings.append({"finding": f"Forecast {f['measure']} for {nxt['period']}: {fmt(nxt['value'])} "
+                                    f"(range {fmt(nxt['lower'])} – {fmt(nxt['upper'])}).",
+                         "evidence": f["selection_reason"], "source": "ml"})
+        last = f["history"][-1]["value"]
+        change = (nxt["value"] - last) / last * 100 if last else 0
+        recs.append(f"Plan inventory and staffing for a {change:+.1f}% change versus the last full {f['grain']}.")
+        limits.append(f"Forecast trained on {len(f['history'])} {f['grain']}s; accuracy drops further ahead.")
+    return findings, recs, limits
+
+
+NARRATIVE_SYSTEM = """You are QueryMind's insight writer. Write a 2-4 sentence executive summary
+of the findings for a business reader. Use ONLY numbers that appear in the findings,
+copied exactly. Do not add new facts. Return JSON: {"summary": "..."}"""
+
+
+def make_insight_agent(ctx: RunContext):
+    def insight_agent(state: AgentState) -> dict:
+        t0 = time.perf_counter()
+        findings, charts = [], []
+        final = (state.get("sql") or {}).get("final")
+        if final:
+            findings += sql_findings(state["question"], final)
+            chart = chart_from_sql(final["result"], state["question"])
+            if chart:
+                charts.append(chart)
+        ml_f, recs, limits = ml_findings(state.get("ml_results") or {})
+        findings += ml_f
+        charts += charts_from_ml(state.get("ml_results") or {})
+        if state.get("sql") and not final:
+            limits.append("The SQL step failed after the maximum number of repairs; see the trace for errors.")
+        summary_template = " ".join(f["finding"] for f in findings[:3]) or "No result could be computed for this question."
+        summary, writer = summary_template, "template"
+        if findings and llm.is_available():
+            try:
+                out = llm.complete_json(NARRATIVE_SYSTEM, json.dumps({"question": state["question"], "findings": findings}))
+                summary, writer = out.get("summary") or summary_template, llm.model_name()
+            except llm.LLMUnavailable:
+                pass
+        insights = {"summary": summary, "summary_template": summary_template, "writer": writer,
+                    "findings": findings, "recommendations": recs, "limitations": limits}
+        return {"insights": insights, "charts": charts,
+                "trace": step("Insight Agent", f"{len(findings)} finding(s), {len(charts)} chart(s), summary by {writer}", t0)}
+    return insight_agent

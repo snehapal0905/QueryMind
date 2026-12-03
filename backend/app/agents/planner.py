@@ -41,8 +41,20 @@ def rule_plan(question: str, profile: dict) -> dict:
     target = pick_target(question, profile) if "prediction" in tasks else None
     if "prediction" in tasks and target is None:
         tasks.remove("prediction")
-    return {"tasks": list(dict.fromkeys(tasks)) or ["sql"], "target": target,
+    plan = {"tasks": list(dict.fromkeys(tasks)) or ["sql"], "target": target,
             "reasoning": f"Keyword intent detection matched: {', '.join(tasks) or 'sql'}.", "planner": "rule-based"}
+    if re.search(OVERVIEW, q):
+        plan["sql_question"] = overview_sql_question(profile)
+    return plan
+
+
+def overview_sql_question(profile: dict) -> str:
+    """For 'analyse this dataset' requests, pick a sensible headline breakdown."""
+    cats = [c["name"] for c in profile["column_profiles"] if c["semantic_type"] == "categorical"]
+    dim = next((c for c in cats if "segment" in c.lower()), cats[0] if cats else None)
+    names = " ".join(c["name"] for c in profile["column_profiles"]).lower()
+    measure = "revenue" if re.search(r"price|revenue|sales|amount", names) else "count"
+    return f"{measure} by {dim.replace('_', ' ')}" if dim else "how many rows"
 
 
 def _validate(plan: dict, profile: dict, question: str) -> dict:
@@ -56,6 +68,8 @@ def _validate(plan: dict, profile: dict, question: str) -> dict:
     if "forecasting" in tasks and not any(c["semantic_type"] == "datetime" for c in profile["column_profiles"]):
         tasks.remove("forecasting")
     plan.update(tasks=tasks or ["sql"], target=target if "prediction" in tasks else None)
+    if re.search(OVERVIEW, question.lower()):
+        plan["sql_question"] = overview_sql_question(profile)
     return plan
 
 
