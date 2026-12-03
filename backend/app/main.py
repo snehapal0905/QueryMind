@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import agent, datasets, ml, rag, sql
+from app.api.routes import agent, datasets, ml, rag, reports, sql
 from app.config import settings
 from app.database import init_db
 
@@ -39,8 +39,13 @@ app.include_router(sql.router)
 app.include_router(rag.router)
 app.include_router(ml.router)
 app.include_router(agent.router)
+app.include_router(reports.router)
 
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "llm_provider": settings.llm_provider}
+    from app.llm import client as llm
+    from app.rag.embeddings import get_embedder
+    return {"status": "ok", "llm": llm.model_name(), "llm_enabled": llm.is_available(),
+            "embedder": get_embedder().name, "vector_store": "qdrant (local)",
+            "sql_engine": "duckdb", "app_db": settings.sqlalchemy_url.split(":")[0]}
