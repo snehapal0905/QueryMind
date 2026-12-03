@@ -63,7 +63,7 @@ def customer_churn(n: int = 5_000) -> pd.DataFrame:
     contract = rng.choice(["Month-to-month", "One year", "Two year"], n, p=[0.55, 0.25, 0.20])
     monthly = np.round(rng.uniform(20, 120, n), 2)
     tickets = rng.poisson(1.5, n)
-    internet = rng.choice(["Fiber", "DSL", "None"], n, p=[0.45, 0.4, 0.15])
+    internet = rng.choice(["Fiber", "DSL", "No internet"], n, p=[0.45, 0.4, 0.15])
     senior = rng.choice([0, 1], n, p=[0.84, 0.16])
     # Churn probability rises with short tenure, monthly contracts, high bills and many tickets.
     logit = (-1.2 - 0.045 * tenure + 1.3 * (contract == "Month-to-month") - 0.8 * (contract == "Two year")
