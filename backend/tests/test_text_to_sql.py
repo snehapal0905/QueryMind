@@ -1,0 +1,24 @@
+import pytest
+
+QUESTIONS = [
+    ("Which region has the highest revenue?", "region", 4),
+    ("What are the top 3 product categories by sales?", "product_category", 3),
+    ("What is the average transaction value?", "avg_order_value", 1),
+    ("how many customers per customer segment", "customer_segment", 4),
+]
+
+
+@pytest.mark.parametrize("question, expected_col, rows", QUESTIONS)
+def test_rule_based_sql_answers_common_questions(client, retail, question, expected_col, rows):
+    from app.database import SessionLocal
+    from app.database.models import Dataset
+    from app.sql.executor import safe_execute
+    from app.sql.generator import rule_based_sql
+
+    db = SessionLocal()
+    ds = db.get(Dataset, retail["id"])
+    gen = rule_based_sql(question, ds.table_name, ds.profile)
+    out = safe_execute(None, ds, gen["sql"])
+    assert out["ok"], out["errors"]
+    assert expected_col in out["result"]["columns"]
+    assert out["result"]["row_count"] == rows
