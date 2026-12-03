@@ -1,0 +1,27 @@
+# docker compose up --build        -> http://localhost:8080
+# docker compose --profile postgres up --build   (use PostgreSQL for app metadata)
+services:
+  backend:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    env_file: { path: backend/.env, required: false }
+    environment:
+      STORAGE_DIR: /data
+      DATABASE_URL: ${DATABASE_URL:-}
+    volumes: [querymind-data:/data]
+    ports: ["8000:8000"]
+
+  frontend:
+    build: { context: frontend }
+    depends_on: [backend]
+    ports: ["8080:80"]
+
+  postgres:
+    profiles: [postgres]
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: querymind, POSTGRES_PASSWORD: querymind, POSTGRES_DB: querymind }
+    volumes: [pg-data:/var/lib/postgresql/data]
+    ports: ["5432:5432"]
+
+volumes:
+  querymind-data:
+  pg-data:
