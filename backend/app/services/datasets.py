@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database.models import Dataset, DatasetColumn, Project
+from app.rag import ingestion, vector_store
 from app.services import data_engine
 from app.services.profiling import profile_dataframe
 
@@ -66,6 +67,7 @@ def ingest_file(db: Session, src_path: Path, file_name: str, project_id: int | N
         db.add(DatasetColumn(dataset_id=dataset.id, column_name=col["name"], data_type=col["dtype"],
                              semantic_type=col["semantic_type"], description=col["description"]))
     db.commit()
+    ingestion.index_dataset(dataset)  # schema-aware RAG knowledge base
     return dataset
 
 
@@ -84,5 +86,6 @@ def dataset_summary(ds: Dataset) -> dict:
 
 def delete_dataset(db: Session, ds: Dataset) -> None:
     Path(ds.file_path).unlink(missing_ok=True)
+    vector_store.delete_dataset(ds.id)
     db.delete(ds)
     db.commit()
