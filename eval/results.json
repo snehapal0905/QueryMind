@@ -1,0 +1,28 @@
+{
+  "embedder": "sentence-transformers/all-MiniLM-L6-v2",
+  "n_questions": 32,
+  "retrieval": {
+    "dense": {
+      "recall@5": 0.76,
+      "precision@5": 0.306,
+      "mrr": 0.915
+    },
+    "sparse": {
+      "recall@5": 0.854,
+      "precision@5": 0.402,
+      "mrr": 0.972
+    },
+    "hybrid": {
+      "recall@5": 0.885,
+      "precision@5": 0.35,
+      "mrr": 0.972
+    }
+  },
+  "sql": {
+    "rule-based": {
+      "execution_accuracy": 1.0,
+      "result_accuracy": 0.875,
+      "avg_ms": 395.4
+    }
+  }
+}
