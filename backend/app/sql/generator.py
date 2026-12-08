@@ -145,7 +145,10 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
 
     # ---- grouping: time grain or categorical dimension
     grain = next((g for k, g in TIME_GRAINS.items() if re.search(rf"\b{k}\b", q)), None)
-    group_dims = sorted((d for d in dims if _mentions(q, toks, d) and d != rate_col),
+    # The flag whose rate is measured is not also a dimension; any other mentioned flag is
+    # ("Average tenure by churn" groups by churn).
+    rate_measured = rate_col is not None and alias == f"{rate_col}_rate"
+    group_dims = sorted((d for d in dims if _mentions(q, toks, d) and not (rate_measured and d == rate_col)),
                         key=lambda d: _position(q, d))
     select, group_by, order = [], [], f"{alias} DESC"
     ranking = bool(re.search(r"which|highest|most|best|peak|top|lowest|least|worst", q))

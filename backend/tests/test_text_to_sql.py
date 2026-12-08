@@ -27,6 +27,7 @@ def test_rule_based_sql_answers_common_questions(client, retail, question, expec
 # Exact output columns: dimensions in the order the question names them, then the measure.
 SHAPES = [
     ("retail", "Revenue by region and customer segment", ["region", "customer_segment", "revenue"]),
+    ("churn", "Average tenure months by churn", ["churn", "avg_tenure_months"]),
 ]
 
 
