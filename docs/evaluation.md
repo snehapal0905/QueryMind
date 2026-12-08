@@ -6,7 +6,7 @@ All numbers below were produced by code in this repository on **synthetic** samp
 ```bash
 cd backend
 python ../eval/run_eval.py          # add --llm to also score an LLM generator
-python -m pytest                    # 28 tests
+python -m pytest                    # 32 tests
 ```
 
 ## Test set
@@ -50,7 +50,7 @@ are unchanged, so the gold SQL gives the same answers. The 22 retail questions a
 | Text-to-SQL (rule-based) | 10 cols | 80 cols |
 |---|---|---|
 | Execution accuracy | 1.000 | 1.000 |
-| Result accuracy | 0.955 (21/22) | 0.955 (21/22) |
+| Result accuracy | 1.000 (22/22) | 1.000 (22/22) |
 
 What this shows:
 * Every retriever is far above random on the wide table (0.06), so retrieval is doing real work.
@@ -72,17 +72,25 @@ candidates before cutting to the top 5, or add a cross-encoder re-ranker.
 | Metric | Value |
 |---|---|
 | Execution accuracy (passes validator and runs) | **1.000** (32/32) |
-| Result accuracy (same top answer and rows as gold) | **0.875** (28/32) |
+| Result accuracy (same top answer and rows as gold) | **1.000** (32/32) |
 | Average latency incl. retrieval | ~0.4 s / question |
 
-Failure analysis (the 4 misses):
-* *Revenue by region and customer segment* — two grouping dimensions; output order differs from gold.
-* *Average tenure months by churn* — grouping **by** the yes/no flag is read as a churn-rate question.
-* *Churn rate for senior citizens vs others* — 0/1 column not recognised as the grouping dimension.
-* *Which customers are most likely to leave, by contract?* — phrasing not mapped to a rate.
+Result accuracy was 0.875 (28/32) before four parser fixes. The misses and what fixed them:
+* *Revenue by region and customer segment* — dimensions came out in table order, not the
+  question's order. Dimensions are now sorted by where the question mentions them.
+* *Average tenure months by churn* — a mentioned yes/no flag was never used for grouping.
+  It is now excluded only when the query measures that flag's rate.
+* *Churn rate for senior citizens vs others* — the rate was taken of `senior_citizen` (first flag
+  in table order). The flag named just before "rate" is now the measure.
+* *Which customers are most likely to leave, by contract?* — "leave" was not linked to `churn`.
+  A small synonym list (leave, quit, cancel, attrition) now maps to churn columns.
 
-These are exactly the cases where an LLM generator (run with `--llm`) is expected to help; the
-rule-based parser remains the safe fallback and repair path.
+**Caveat:** these fixes were made after seeing the failing questions, so 32/32 is a score on
+questions the parser was tuned against, not on unseen ones. Each fix is general (it changes a
+rule, not a single question) and has a regression test in `backend/tests/test_text_to_sql.py`,
+but a fresh held-out question set is needed for an unbiased number. The LLM generator
+(`--llm`) remains the path for phrasings the rules do not cover; the rule-based parser is the
+safe fallback and repair path.
 
 ## ML (held-out test data)
 

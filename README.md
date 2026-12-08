@@ -68,12 +68,15 @@ From `eval/run_eval.py` on 32 labelled questions and the synthetic sample data (
 | Retrieval recall@5, 10-column tables — random / dense / BM25 / **hybrid** | 0.500 / 0.760 / 0.854 / **0.885** |
 | Retrieval recall@5, 80-column wide table — random / dense / **BM25** / hybrid | 0.062 / 0.568 / **0.735** / 0.652 |
 | Text-to-SQL execution accuracy (rule-based, no LLM) | **100%** (32/32) |
-| Text-to-SQL result accuracy (rule-based, no LLM) | **87.5%** (28/32) |
+| Text-to-SQL result accuracy (rule-based, no LLM) | **100%** (32/32)¹ |
 | Churn classification (held-out) | F1 0.566 · ROC-AUC 0.785 (baseline F1 0.0) |
 | Anomaly detection | 24 of the top 25 flagged rows are injected anomalies |
 | Revenue forecast, 3-month holdout | seasonal naive MAE 12,003 vs naive 41,125 |
 
 > These are measured on synthetic demo data, not real-world benchmarks.
+>
+> ¹ Up from 87.5% after fixing four parser misses found by this same question set, so it is
+> not a held-out score. See [docs/evaluation.md](docs/evaluation.md).
 
 ## Tech stack
 
@@ -121,7 +124,7 @@ Open the app → **Datasets** → load `retail_sales.csv` or `customer_churn.csv
 
 ```bash
 cd backend
-python -m pytest                 # 28 tests, no network or API key needed
+python -m pytest                 # 32 tests, no network or API key needed
 python ../eval/run_eval.py       # retrieval + Text-to-SQL metrics → eval/results.json
 ```
 
