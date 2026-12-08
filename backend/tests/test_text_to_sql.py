@@ -29,6 +29,7 @@ SHAPES = [
     ("retail", "Revenue by region and customer segment", ["region", "customer_segment", "revenue"]),
     ("churn", "Average tenure months by churn", ["churn", "avg_tenure_months"]),
     ("churn", "Churn rate for senior citizens vs others", ["senior_citizen", "churn_rate"]),
+    ("churn", "Which customers are most likely to leave, by contract?", ["contract", "churn_rate"]),
 ]
 
 

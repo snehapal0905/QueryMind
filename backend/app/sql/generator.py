@@ -67,10 +67,20 @@ def _stem(w: str) -> str:
     return w[:-1] if w.endswith("s") and not w.endswith("ss") else w
 
 
+# Everyday words for common flag columns ("likely to leave" -> churn).
+_LEAVE = r"\b(leav(e|es|ing)|quit(s|ting)?|cancel\w*|attrition)\b"
+SYNONYMS = {"churn": _LEAVE, "churned": _LEAVE}
+
+
+def _synonym(q: str, col: str) -> re.Match | None:
+    pattern = SYNONYMS.get(col.lower())
+    return re.search(pattern, q) if pattern else None
+
+
 def _mentions(q: str, toks: set[str], col: str) -> bool:
     words = col.lower().split("_")
     name = col.lower().replace("_", " ")
-    if name in q:
+    if name in q or _synonym(q, col):
         return True
     stems = {_stem(w) for w in toks}
     meaningful = [w for w in words if w not in {"id", "of", "the", "is"} and len(w) > 2]
@@ -84,7 +94,8 @@ def _position(q: str, col: str) -> int:
         return q.index(name)
     hits = [m.start() for w in col.lower().split("_") if len(w) > 2
             for m in [re.search(rf"\b{re.escape(_stem(w))}", q)] if m]
-    return min(hits, default=len(q))
+    syn = _synonym(q, col)
+    return min(hits + ([syn.start()] if syn else []), default=len(q))
 
 
 FLAG_VALUES ={"yes", "no", "true", "false", "1", "0", "y", "n"}
