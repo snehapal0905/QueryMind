@@ -77,7 +77,17 @@ def _mentions(q: str, toks: set[str], col: str) -> bool:
     return bool(meaningful) and all(_stem(w) in stems for w in meaningful)
 
 
-FLAG_VALUES = {"yes", "no", "true", "false", "1", "0", "y", "n"}
+def _position(q: str, col: str) -> int:
+    """Where the question first mentions a column, so dimensions keep the question's order."""
+    name = col.lower().replace("_", " ")
+    if name in q:
+        return q.index(name)
+    hits = [m.start() for w in col.lower().split("_") if len(w) > 2
+            for m in [re.search(rf"\b{re.escape(_stem(w))}", q)] if m]
+    return min(hits, default=len(q))
+
+
+FLAG_VALUES ={"yes", "no", "true", "false", "1", "0", "y", "n"}
 
 
 def _value_filters(q: str, cols: list[dict], skip: set[str]) -> list[str]:
@@ -135,7 +145,8 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
 
     # ---- grouping: time grain or categorical dimension
     grain = next((g for k, g in TIME_GRAINS.items() if re.search(rf"\b{k}\b", q)), None)
-    group_dims = [d for d in dims if _mentions(q, toks, d) and d != rate_col]
+    group_dims = sorted((d for d in dims if _mentions(q, toks, d) and d != rate_col),
+                        key=lambda d: _position(q, d))
     select, group_by, order = [], [], f"{alias} DESC"
     ranking = bool(re.search(r"which|highest|most|best|peak|top|lowest|least|worst", q))
     if grain and dates:
