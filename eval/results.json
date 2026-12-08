@@ -26,8 +26,8 @@
   "sql": {
     "rule-based": {
       "execution_accuracy": 1.0,
-      "result_accuracy": 0.875,
-      "avg_ms": 218.8
+      "result_accuracy": 1.0,
+      "avg_ms": 186.4
     }
   },
   "wide_table": {
@@ -80,15 +80,15 @@
     "sql_narrow": {
       "rule-based": {
         "execution_accuracy": 1.0,
-        "result_accuracy": 0.955,
-        "avg_ms": 271.0
+        "result_accuracy": 1.0,
+        "avg_ms": 176.7
       }
     },
     "sql_wide": {
       "rule-based": {
         "execution_accuracy": 1.0,
-        "result_accuracy": 0.955,
-        "avg_ms": 492.5
+        "result_accuracy": 1.0,
+        "avg_ms": 390.8
       }
     }
   }
