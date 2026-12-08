@@ -17,6 +17,7 @@ hand-written gold SQL query and the columns a correct answer needs.
 
 | Retriever | Recall@5 | Precision@5 | MRR |
 |---|---|---|---|
+| Random column ranking (exact expectation) | 0.500 | 0.200 | 0.422 |
 | Dense only (all-MiniLM-L6-v2) | 0.760 | 0.306 | 0.915 |
 | Sparse only (BM25) | 0.854 | **0.402** | **0.972** |
 | **Hybrid (RRF)** | **0.885** | 0.350 | **0.972** |
@@ -24,6 +25,47 @@ hand-written gold SQL query and the columns a correct answer needs.
 Hybrid gives the best recall: dense search finds meaning ("money made" → revenue), BM25 finds
 exact names (`customer_segment`), and RRF keeps both. BM25 is more precise here because
 schema questions often repeat column names literally.
+
+**Read these numbers against the random row.** Each demo table has only 10 columns, so a
+random ranking already puts half of the relevant columns in the top 5. Hybrid retrieval
+closes about 77% of the gap between random (0.50) and perfect (1.0). The 32-question set is
+small: one question moves recall by 1-3 points, so the hybrid-vs-BM25 gap (0.885 vs 0.854)
+is about one or two questions and is not statistically meaningful on its own.
+
+## Wide-table test (80 columns)
+
+Real tables are much wider than 10 columns. `eval/wide_table.py` copies `retail_sales` and
+appends 70 seeded distractor columns: 22 "hard" ones that share words with real columns or
+questions (`warehouse_region`, `list_price`, `unit_cost`, `revenue_target`, `monthly_budget`,
+`order_channel`, ...) and 48 ordinary e-commerce/operations columns. The 10 original columns
+are unchanged, so the gold SQL gives the same answers. The 22 retail questions are scored on both.
+
+| Retriever | Recall@5, 10 cols | Recall@5, 80 cols | MRR, 10 cols | MRR, 80 cols |
+|---|---|---|---|---|
+| Random (exact expectation) | 0.500 | 0.062 | 0.426 | 0.085 |
+| Dense only | 0.833 | 0.568 | 0.960 | 0.612 |
+| Sparse only (BM25) | 0.833 | **0.735** | 0.959 | **0.932** |
+| Hybrid (RRF) | **0.879** | 0.652 | 0.959 | 0.774 |
+
+| Text-to-SQL (rule-based) | 10 cols | 80 cols |
+|---|---|---|
+| Execution accuracy | 1.000 | 1.000 |
+| Result accuracy | 0.955 (21/22) | 0.955 (21/22) |
+
+What this shows:
+* Every retriever is far above random on the wide table (0.06), so retrieval is doing real work.
+* **Hybrid is worse than BM25 alone on the wide table.** Dense embeddings rank look-alike
+  columns above the real ones: for *"Average unit price by product category"* dense returns
+  `unit_price, unit_cost, list_price, cost_price, ...` and misses `product_category`;
+  for *"How many orders per region?"* it prefers `region_manager` and `warehouse_region`.
+  RRF weights both lists equally, so these near-duplicates push correct BM25 hits out of the
+  top 5. On narrow tables there are no look-alikes, so the problem does not show up.
+* The rule-based SQL generator is unaffected: it reads the dataset profile directly, not the
+  retrieved chunks, and the distractors did not change any answer. Retrieval quality matters
+  most for the LLM generator, whose prompt is built from the retrieved chunks.
+
+Possible fixes, not yet implemented: weight BM25 above dense in the fusion, retrieve more
+candidates before cutting to the top 5, or add a cross-encoder re-ranker.
 
 ## Text-to-SQL (rule-based generator, no LLM)
 

@@ -65,7 +65,8 @@ From `eval/run_eval.py` on 32 labelled questions and the synthetic sample data (
 
 | | Result |
 |---|---|
-| Retrieval recall@5 — dense / BM25 / **hybrid** | 0.760 / 0.854 / **0.885** |
+| Retrieval recall@5, 10-column tables — random / dense / BM25 / **hybrid** | 0.500 / 0.760 / 0.854 / **0.885** |
+| Retrieval recall@5, 80-column wide table — random / dense / **BM25** / hybrid | 0.062 / 0.568 / **0.735** / 0.652 |
 | Text-to-SQL execution accuracy (rule-based, no LLM) | **100%** (32/32) |
 | Text-to-SQL result accuracy (rule-based, no LLM) | **87.5%** (28/32) |
 | Churn classification (held-out) | F1 0.566 · ROC-AUC 0.785 (baseline F1 0.0) |
