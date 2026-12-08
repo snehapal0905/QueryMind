@@ -28,6 +28,7 @@ def test_rule_based_sql_answers_common_questions(client, retail, question, expec
 SHAPES = [
     ("retail", "Revenue by region and customer segment", ["region", "customer_segment", "revenue"]),
     ("churn", "Average tenure months by churn", ["churn", "avg_tenure_months"]),
+    ("churn", "Churn rate for senior citizens vs others", ["senior_citizen", "churn_rate"]),
 ]
 
 

@@ -117,7 +117,13 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     mentioned_num = [c for c in numeric if _mentions(q, toks, c)]
     boolean_cols = [c["name"] for c in cols if c["semantic_type"] == "boolean"
                     and {str(v["value"]).lower() for v in c.get("top_values", [])} <= FLAG_VALUES]
-    rate_col = next((b for b in boolean_cols if _mentions(q, toks, b)), None)
+    flags = [b for b in boolean_cols if _mentions(q, toks, b)]
+    rate_word = re.search(r"\b(rate|percent|share|proportion|likely)", q)
+    if rate_word and len(flags) > 1:
+        # "Churn rate for senior citizens": the rate belongs to the flag named just before it.
+        before = [b for b in flags if _position(q, b) < rate_word.start()]
+        flags = sorted(before, key=lambda b: -_position(q, b)) + [b for b in flags if b not in before]
+    rate_col = flags[0] if flags else None
     if re.search(r"average (order|transaction|basket) value|\baov\b", q) and "average_order_value" in metrics:
         measure, alias = metrics["average_order_value"], "avg_order_value"
     elif re.search(r"revenue|sales|money|income|earn|turnover", q) and "revenue" in metrics:
