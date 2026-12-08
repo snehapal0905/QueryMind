@@ -2,6 +2,11 @@
   "embedder": "sentence-transformers/all-MiniLM-L6-v2",
   "n_questions": 32,
   "retrieval": {
+    "random": {
+      "recall@5": 0.5,
+      "precision@5": 0.2,
+      "mrr": 0.422
+    },
     "dense": {
       "recall@5": 0.76,
       "precision@5": 0.306,
@@ -22,7 +27,69 @@
     "rule-based": {
       "execution_accuracy": 1.0,
       "result_accuracy": 0.875,
-      "avg_ms": 395.4
+      "avg_ms": 218.8
+    }
+  },
+  "wide_table": {
+    "columns": 80,
+    "n_questions": 22,
+    "retrieval_narrow": {
+      "random": {
+        "recall@5": 0.5,
+        "precision@5": 0.205,
+        "mrr": 0.426
+      },
+      "dense": {
+        "recall@5": 0.833,
+        "precision@5": 0.336,
+        "mrr": 0.96
+      },
+      "sparse": {
+        "recall@5": 0.833,
+        "precision@5": 0.418,
+        "mrr": 0.959
+      },
+      "hybrid": {
+        "recall@5": 0.879,
+        "precision@5": 0.355,
+        "mrr": 0.959
+      }
+    },
+    "retrieval_wide": {
+      "random": {
+        "recall@5": 0.062,
+        "precision@5": 0.026,
+        "mrr": 0.085
+      },
+      "dense": {
+        "recall@5": 0.568,
+        "precision@5": 0.2,
+        "mrr": 0.612
+      },
+      "sparse": {
+        "recall@5": 0.735,
+        "precision@5": 0.275,
+        "mrr": 0.932
+      },
+      "hybrid": {
+        "recall@5": 0.652,
+        "precision@5": 0.236,
+        "mrr": 0.774
+      }
+    },
+    "sql_narrow": {
+      "rule-based": {
+        "execution_accuracy": 1.0,
+        "result_accuracy": 0.955,
+        "avg_ms": 271.0
+      }
+    },
+    "sql_wide": {
+      "rule-based": {
+        "execution_accuracy": 1.0,
+        "result_accuracy": 0.955,
+        "avg_ms": 492.5
+      }
     }
   }
 }
