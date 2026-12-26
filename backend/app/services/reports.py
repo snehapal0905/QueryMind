@@ -23,7 +23,8 @@ def markdown(run: AgentRun, ds: Dataset) -> str:
     lines = [f"# QueryMind analysis report", "", f"**Question:** {run.question}  ",
              f"**Dataset:** {ds.file_name} ({ds.rows:,} rows × {ds.columns} columns)  ",
              f"**Run:** #{run.id} · {run.started_at:%Y-%m-%d %H:%M} UTC · {run.status} · {run.duration_ms/1000:.1f}s", "",
-             "## Summary", "", ins.get("summary", ""), "", "## Findings", ""]
+             "## Summary", "", ins.get("summary", ""), "",
+             *[f"> Note: {n}\n" for n in ins.get("notes") or []], "## Findings", ""]
     lines += [f"- {f['finding']}  \n  _Evidence: {f.get('evidence', '')}_" for f in ins.get("findings", [])]
     if ins.get("recommendations"):
         lines += ["", "## Recommendations", ""] + [f"- {r}" for r in ins["recommendations"]]
@@ -66,6 +67,7 @@ def pdf(run: AgentRun, ds: Dataset) -> bytes:
              Paragraph(f"<b>Question:</b> {esc(run.question)}", body),
              Paragraph(f"<b>Dataset:</b> {esc(ds.file_name)} · {ds.rows:,} rows × {ds.columns} columns · run #{run.id}", body),
              Spacer(1, 6), Paragraph("Summary", h2), Paragraph(esc(ins.get("summary", "")), body),
+             *[Paragraph(f"<i>Note: {esc(n)}</i>", body) for n in ins.get("notes") or []],
              Paragraph("Findings", h2)]
     for f in ins.get("findings", []):
         story.append(Paragraph(f"• {esc(f['finding'])}", body))
