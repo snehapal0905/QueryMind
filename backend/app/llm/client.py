@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import httpx
 
@@ -18,8 +20,25 @@ class LLMUnavailable(RuntimeError):
     pass
 
 
+_rules_only: ContextVar[bool] = ContextVar("rules_only", default=False)
+
+
+@contextmanager
+def rules_only():
+    """Run a block of the classic pipeline without any LLM, whatever is configured."""
+    token = _rules_only.set(True)
+    try:
+        yield
+    finally:
+        _rules_only.reset(token)
+
+
 def provider() -> str | None:
+    if _rules_only.get():
+        return None
     p = settings.llm_provider
+    if p in {"ollama", "anthropic", "openai"}:  # served through the tool-calling client
+        return p if _chat_option(p) else None
     if p == "groq" and settings.groq_api_key:
         return "groq"
     if p == "gemini" and settings.gemini_api_key:
@@ -32,12 +51,26 @@ def provider() -> str | None:
     return None
 
 
+def _chat_option(kind: str) -> str | None:
+    from app.llm import chat
+    return next((o["id"] for o in chat.options() if o["id"].startswith(f"{kind}:")), None)
+
+
+def _via_chat(kind: str, system: str, user: str) -> str:
+    from app.llm import chat
+    session = chat.open_chat(_chat_option(kind) or "", system, [])
+    session.add_user(user)
+    return "".join(session.stream())
+
+
 def is_available() -> bool:
     return provider() is not None
 
 
 def model_name() -> str:
     p = provider()
+    if p in {"ollama", "anthropic", "openai"}:
+        return (_chat_option(p) or "rule-based").split(":", 1)[-1]
     return {"groq": settings.groq_model, "gemini": settings.gemini_model}.get(p or "", "rule-based")
 
 
@@ -68,6 +101,8 @@ def complete(system: str, user: str, json_mode: bool = False) -> str:
     p = provider()
     if p is None:
         raise LLMUnavailable("No LLM API key configured")
+    if p in {"ollama", "anthropic", "openai"}:
+        return _via_chat(p, system, user)
     try:
         return (_groq if p == "groq" else _gemini)(system, user, json_mode)
     except (httpx.HTTPError, KeyError, IndexError) as exc:
