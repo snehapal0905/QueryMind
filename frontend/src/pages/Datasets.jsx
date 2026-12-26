@@ -1,4 +1,4 @@
-import { BookMarked, Database, Play, Search, Table2, Trash2, Upload } from 'lucide-react'
+import { BookMarked, Database, Play, Search, Table2, Trash2, Upload, FileDown } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useDatasets } from '../hooks/useDatasets'
 import { api } from '../services/api'
@@ -28,8 +28,8 @@ function UploadPanel() {
         className={`flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed p-8 text-center transition ${drag ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200 hover:border-indigo-300 hover:bg-slate-50'}`}>
         <Upload className="text-indigo-500" />
         <div className="font-medium text-slate-800">Drop a CSV, Excel or Parquet file, or click to browse</div>
-        <div className="text-xs text-slate-500">Validated, profiled, stored in DuckDB and indexed for RAG automatically</div>
-        <input ref={input} type="file" accept=".csv,.xlsx,.xls,.parquet" hidden onChange={(e) => onFiles(e.target.files)} />
+        <div className="text-xs text-slate-500">Checked and ready to ask about in a few seconds</div>
+        <input ref={input} type="file" accept=".csv,.tsv,.json,.jsonl,.xlsx,.xls,.parquet" hidden onChange={(e) => onFiles(e.target.files)} />
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <span className="text-xs text-slate-500">Or try a sample:</span>
@@ -54,7 +54,7 @@ function ProfileView({ profile }) {
         <Stat label="Missing cells" value={`${profile.missing_cells_pct}%`} />
         <Stat label="Duplicate rows" value={profile.duplicate_rows.toLocaleString()} />
       </div>
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="min-w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
             <tr><th className="px-4 py-2">Column</th><th className="px-4 py-2">Type</th><th className="px-4 py-2">Missing</th><th className="px-4 py-2">Unique</th><th className="px-4 py-2">Summary</th></tr>
@@ -138,7 +138,7 @@ function Knowledge({ dataset }) {
   const search = async () => setHits(await api.searchKnowledge(dataset.id, q, mode))
   const COLORS = { table: 'bg-indigo-50 text-indigo-700', column: 'bg-blue-50 text-blue-700', metric: 'bg-emerald-50 text-emerald-700', example: 'bg-amber-50 text-amber-700' }
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <div className="card p-4">
         <div className="mb-1 text-sm font-semibold">Try retrieval</div>
         <p className="mb-3 text-xs text-slate-500">Compare dense (embeddings), sparse (BM25) and hybrid (RRF fusion) search over this dataset's knowledge base.</p>
@@ -185,21 +185,23 @@ export default function Datasets() {
   }
   return (
     <div>
-      <PageHeader title="Datasets" subtitle="Upload data, inspect its profile, explore it with SQL and see what the RAG layer knows" icon={Database}
-        actions={active && <button className="btn-ghost text-red-600" onClick={remove}><Trash2 size={15} />Remove {active.file_name}</button>} />
+      <PageHeader title="Datasets" subtitle="Add data, see what is in it and query it with SQL" icon={Database}
+        actions={active && <div className="flex flex-wrap gap-2"><a className="btn-ghost" href={api.datasetReportUrl(active.id)}><FileDown size={15} />Report</a>
+          <a className="btn-ghost" href={api.projectUrl(active.id)} title="Notebook, Word report, slides, viva questions and data"><FileDown size={15} />Project pack</a>
+          <button className="btn-ghost text-red-600" onClick={remove}><Trash2 size={15} />Remove {active.file_name}</button></div>} />
       <UploadPanel />
       <div className="mt-6">
         {!datasets.length ? <Empty title="No datasets yet">Upload a file or load a sample above to get started.</Empty>
           : !detail ? <Spinner label="Loading profile…" /> : (
             <>
-              <div className="mb-3 flex items-baseline gap-3">
+              <div className="mb-3 flex flex-wrap items-baseline gap-x-3">
                 <h2 className="text-lg font-semibold">{detail.file_name}</h2>
                 <span className="font-mono text-xs text-slate-500">table: {detail.table_name}</span>
               </div>
               <Tabs value={tab} onChange={setTab} tabs={[
                 { id: 'profile', label: 'Profile', icon: Table2 },
                 { id: 'sql', label: 'SQL Explorer', icon: Play },
-                { id: 'knowledge', label: 'Knowledge (RAG)', icon: BookMarked },
+                { id: 'knowledge', label: 'What the AI knows', icon: BookMarked },
               ]} />
               {tab === 'profile' && <ProfileView profile={detail.profile} />}
               {tab === 'sql' && <SqlExplorer dataset={detail} />}

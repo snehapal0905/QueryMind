@@ -54,7 +54,7 @@ export default function Analyst() {
 
   return (
     <div>
-      <PageHeader title="AI Analyst" icon={MessageSquareText}
+      <PageHeader title="Quick answers" icon={MessageSquareText}
         subtitle={`Ask anything about ${active.file_name} — the agents plan, query, model and explain`} />
       {turns.length === 0 && (
         <div className="card mb-6 p-6">
