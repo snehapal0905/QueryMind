@@ -1,0 +1,51 @@
+{
+  "1-offline-data-scientist": {
+    "title": "Your laptop has a data scientist now",
+    "scenes": [
+      {"type": "hook", "say": "Stop writing Excel formulas.", "big": ["STOP", "writing Excel", "formulas."], "strike": 1},
+      {"type": "type", "say": "Just ask your data a question, in plain English.", "text": "Which region has the highest revenue?", "label": "Ask it like a person"},
+      {"type": "shot", "say": "It writes the query, runs it, and draws the chart.", "img": "ask.png", "label": "Real screen"},
+      {"type": "shot", "say": "Messy file? It finds what is broken, and tells you which column.", "img": "quality.png", "label": "Checks your data"},
+      {"type": "shot", "say": "It even trains a machine learning model, and shows what drives the result.", "img": "drivers.png", "label": "Trains real models"},
+      {"type": "facts", "say": "It runs on your own laptop. It is free, and it is open source.", "items": ["Runs on your laptop", "No API key needed", "Free and open source"]},
+      {"type": "cta", "say": "Search Query Mind on GitHub. Save this, before your next report.", "line": "Save this for your next report"}
+    ]
+  },
+  "2-the-ai-got-it-wrong": {
+    "title": "I asked an AI about my sales. It was wrong.",
+    "scenes": [
+      {"type": "hook", "say": "This AI got my sales completely wrong.", "big": ["This AI got", "my sales", "WRONG."], "strike": 2},
+      {"type": "type", "say": "I asked, what share of revenue comes from the West?", "text": "What percentage of total revenue comes from the West region?", "label": "The question"},
+      {"type": "claim", "say": "A small A I model said, ninety nine point nine percent.", "value": "99.9%", "note": "qwen3.5:2b, from our own test", "bad": true},
+      {"type": "claim", "say": "The real answer? Thirty three point five.", "value": "33.5%", "note": "computed from 20,000 demo orders", "bad": false},
+      {"type": "flag", "say": "Query Mind looks up every number in your actual results. This one was not there. So it warned me.", "value": "99.9%"},
+      {"type": "facts", "say": "It does not catch every mistake. But it shows you the query, so you can check.", "items": ["Checks every number", "Shows the exact SQL", "Warns on made-up numbers"]},
+      {"type": "cta", "say": "Follow for more. And send this to someone who trusts A I too much.", "line": "Send this to someone who trusts AI too much"}
+    ]
+  },
+  "3-give-claude-a-data-scientist": {
+    "title": "Give Claude 33 data science tools",
+    "scenes": [
+      {"type": "hook", "say": "Your Claude app is missing this.", "big": ["Your Claude app", "is missing", "THIS."], "strike": 2},
+      {"type": "terminal", "say": "One command connects it to Query Mind.", "lines": ["$ querymind connect claude-desktop", "Added QueryMind", "Quit and reopen Claude Desktop to use it."], "label": "One command"},
+      {"type": "shot", "say": "Now it can query your files, clean them, and train models.", "img": "tools.png", "label": "Real tool list", "scroll": true},
+      {"type": "facts", "say": "The same tools also work in Cursor and V S Code.", "items": ["Claude Desktop", "Claude Code", "Cursor", "VS Code"]},
+      {"type": "shot", "say": "Train a model once. Then ask it about any customer.", "img": "predict.png", "label": "Real prediction, demo data"},
+      {"type": "facts", "say": "It only reads the folders you allow. And it asks, before running any code in the app.", "items": ["Only folders you allow", "Asks before running code", "Queries are read only"]},
+      {"type": "cta", "say": "It is free, and open source. Save this, and try it tonight.", "line": "Save this and try it tonight"}
+    ]
+  },
+  "4-data-project-for-students": {
+    "title": "Data project due? Start here",
+    "scenes": [
+      {"type": "hook", "say": "Data project due this week?", "big": ["Data project", "due", "THIS WEEK?"], "strike": 2},
+      {"type": "type", "say": "Load your file. Type one line. Even in Hinglish.", "text": "customer churn ka project bana do", "label": "One sentence"},
+      {"type": "shot", "say": "It tests every column, and tells you what really matters.", "img": "project.png", "label": "Real screen", "scroll": true},
+      {"type": "shot", "say": "You get slides, a Word report, and a notebook that runs.", "img": "slides.png", "label": "Made from one file"},
+      {"type": "facts", "say": "And viva questions, with answers from your own results.", "items": ["Runnable notebook", "Report and slides", "Viva questions"]},
+      {"type": "shot", "say": "Weak in S Q L? Practise on your own data. It checks every answer.", "img": "practice.png", "label": "Practice mode"},
+      {"type": "facts", "say": "The conclusion is left for you to write. It is your project.", "items": ["Marks what you must write", "Shows every query", "Free and open source"]},
+      {"type": "cta", "say": "Save this, and send it to your project group.", "line": "Send this to your project group"}
+    ]
+  }
+}
