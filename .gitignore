@@ -28,3 +28,11 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Python build output
+/dist/
+/build/
+
+# Rendered promo videos
+promo/out/
+promo/preview/
