@@ -1,0 +1,18 @@
+[
+  {"id": "share", "kind": "beyond-rules", "question": "What percentage of total revenue comes from the West region?",
+   "gold": "SELECT ROUND(100.0 * SUM(CASE WHEN region = 'West' THEN quantity*unit_price*(1-discount) END) / SUM(quantity*unit_price*(1-discount)), 1) FROM retail_sales"},
+  {"id": "top_region", "kind": "simple", "question": "Which region has the highest revenue and how much is it?",
+   "gold": "SELECT region, ROUND(SUM(quantity*unit_price*(1-discount)), 0) FROM retail_sales GROUP BY 1 ORDER BY 2 DESC LIMIT 1"},
+  {"id": "yoy", "kind": "beyond-rules", "question": "By what percentage did revenue change from 2023 to 2024?",
+   "gold": "WITH y AS (SELECT year(order_date) y, SUM(quantity*unit_price*(1-discount)) r FROM retail_sales GROUP BY 1) SELECT ROUND(100.0*((SELECT r FROM y WHERE y=2024)/(SELECT r FROM y WHERE y=2023)-1), 1)"},
+  {"id": "two_filters", "kind": "beyond-rules", "question": "How many customers on a month-to-month contract with fiber internet have churned?",
+   "gold": "SELECT COUNT(*) FROM customer_churn WHERE contract='Month-to-month' AND internet_service='Fiber' AND churn='Yes'"},
+  {"id": "churn_rate", "kind": "simple", "question": "Which contract type has the highest churn rate, and what is the rate?",
+   "gold": "SELECT contract, ROUND(100.0*AVG(CASE WHEN churn='Yes' THEN 1 ELSE 0 END), 0) FROM customer_churn GROUP BY 1 ORDER BY 2 DESC LIMIT 1"},
+  {"id": "top_in_top", "kind": "beyond-rules", "question": "In the region with the highest revenue, which product category sells the most units?",
+   "gold": "SELECT product_category FROM retail_sales WHERE region = (SELECT region FROM retail_sales GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) DESC LIMIT 1) GROUP BY 1 ORDER BY SUM(quantity) DESC LIMIT 1"},
+  {"id": "average_filter", "kind": "simple", "question": "What is the average monthly charge of customers who have more than 3 support tickets?",
+   "gold": "SELECT ROUND(AVG(monthly_charges), 1) FROM customer_churn WHERE support_tickets > 3"},
+  {"id": "repeat", "kind": "beyond-rules", "question": "How many customers placed more than 5 orders?",
+   "gold": "SELECT COUNT(*) FROM (SELECT customer_id FROM retail_sales GROUP BY 1 HAVING COUNT(DISTINCT order_id) > 5)"}
+]

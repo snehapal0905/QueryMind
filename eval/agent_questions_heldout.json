@@ -1,0 +1,122 @@
+[
+ {
+  "id": "units_by_cat",
+  "kind": "held-out",
+  "question": "Which product category sold the most units?",
+  "gold": "SELECT product_category, SUM(quantity) FROM retail_sales GROUP BY 1 ORDER BY 2 DESC LIMIT 1"
+ },
+ {
+  "id": "orders_2024",
+  "kind": "held-out",
+  "question": "How many orders were placed in 2024?",
+  "gold": "SELECT COUNT(*) FROM retail_sales WHERE year(order_date)=2024"
+ },
+ {
+  "id": "avg_disc_cat",
+  "kind": "held-out",
+  "question": "Which product category gets the biggest average discount?",
+  "gold": "SELECT product_category FROM retail_sales GROUP BY 1 ORDER BY AVG(discount) DESC LIMIT 1"
+ },
+ {
+  "id": "rev_card",
+  "kind": "held-out",
+  "question": "How much revenue came from orders paid by Card?",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)),0) FROM retail_sales WHERE payment_method='Card'"
+ },
+ {
+  "id": "distinct_cust",
+  "kind": "held-out",
+  "question": "How many different customers have bought something?",
+  "gold": "SELECT COUNT(DISTINCT customer_id) FROM retail_sales"
+ },
+ {
+  "id": "best_month",
+  "kind": "held-out",
+  "question": "What was our best month for revenue?",
+  "gold": "SELECT strftime(date_trunc('month',order_date),'%Y-%m') FROM retail_sales GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) DESC LIMIT 1"
+ },
+ {
+  "id": "big_orders",
+  "kind": "held-out",
+  "question": "How many orders had a quantity above 5?",
+  "gold": "SELECT COUNT(*) FROM retail_sales WHERE quantity>5"
+ },
+ {
+  "id": "lowest_region_elec",
+  "kind": "held-out",
+  "question": "Which region earns the least from Electronics?",
+  "gold": "SELECT region FROM retail_sales WHERE product_category='Electronics' GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) LIMIT 1"
+ },
+ {
+  "id": "aov_premium",
+  "kind": "held-out",
+  "question": "What is the average order value for each customer segment, highest first?",
+  "gold": "SELECT customer_segment, ROUND(AVG(quantity*unit_price*(1-discount)),0) FROM retail_sales GROUP BY 1 ORDER BY 2 DESC LIMIT 1"
+ },
+ {
+  "id": "q1_2023",
+  "kind": "held-out",
+  "question": "What was total revenue in the first quarter of 2023?",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)),0) FROM retail_sales WHERE order_date>='2023-01-01' AND order_date<'2023-04-01'"
+ },
+ {
+  "id": "share_groceries",
+  "kind": "held-out",
+  "question": "What share of orders are for Groceries?",
+  "gold": "SELECT ROUND(100.0*AVG(CASE WHEN product_category='Groceries' THEN 1 ELSE 0 END),1) FROM retail_sales"
+ },
+ {
+  "id": "max_price",
+  "kind": "held-out",
+  "question": "What is the highest unit price we charged?",
+  "gold": "SELECT MAX(unit_price) FROM retail_sales"
+ },
+ {
+  "id": "churners",
+  "kind": "held-out",
+  "question": "How many customers have churned?",
+  "gold": "SELECT COUNT(*) FROM customer_churn WHERE churn='Yes'"
+ },
+ {
+  "id": "overall_churn",
+  "kind": "held-out",
+  "question": "What is our overall churn rate?",
+  "gold": "SELECT ROUND(100.0*AVG(CASE WHEN churn='Yes' THEN 1 ELSE 0 END),1) FROM customer_churn"
+ },
+ {
+  "id": "tenure_churned",
+  "kind": "held-out",
+  "question": "What is the average tenure of customers who churned?",
+  "gold": "SELECT ROUND(AVG(tenure_months),1) FROM customer_churn WHERE churn='Yes'"
+ },
+ {
+  "id": "fiber_churn",
+  "kind": "held-out",
+  "question": "What is the churn rate for Fiber customers?",
+  "gold": "SELECT ROUND(100.0*AVG(CASE WHEN churn='Yes' THEN 1 ELSE 0 END),1) FROM customer_churn WHERE internet_service='Fiber'"
+ },
+ {
+  "id": "contract_common",
+  "kind": "held-out",
+  "question": "Which contract type is most common?",
+  "gold": "SELECT contract FROM customer_churn GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1"
+ },
+ {
+  "id": "long_low",
+  "kind": "held-out",
+  "question": "How many customers have been with us more than 24 months and pay less than 50 a month?",
+  "gold": "SELECT COUNT(*) FROM customer_churn WHERE tenure_months>24 AND monthly_charges<50"
+ },
+ {
+  "id": "no_tickets",
+  "kind": "held-out",
+  "question": "What percentage of customers never opened a support ticket?",
+  "gold": "SELECT ROUND(100.0*AVG(CASE WHEN support_tickets=0 THEN 1 ELSE 0 END),1) FROM customer_churn"
+ },
+ {
+  "id": "gap_contract",
+  "kind": "held-out",
+  "question": "How much higher is the average monthly charge on Fiber than on DSL?",
+  "gold": "SELECT ROUND(AVG(CASE WHEN internet_service='Fiber' THEN monthly_charges END)-AVG(CASE WHEN internet_service='DSL' THEN monthly_charges END),1) FROM customer_churn"
+ }
+]
