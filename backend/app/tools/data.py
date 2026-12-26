@@ -1,0 +1,274 @@
+"""Tools that explore and query data."""
+from __future__ import annotations
+
+import re
+import tempfile
+from pathlib import Path
+from typing import Annotated, Literal
+
+import pandas as pd
+from pydantic import Field
+
+from app.ml import change, statistics
+from app.rag import retrieval
+from app.rag.chunking import infer_metrics
+from app.rag.ingestion import ensure_indexed
+from app.services import catalog, dashboards, data_engine, documents
+from app.services import datasets as dataset_service
+from app.tools.registry import ToolContext, ToolError, tool
+
+DatasetRef = Annotated[str, Field(description="Table name, file name or id of a dataset")]
+SHOWN_ROWS = 50
+
+
+def frame(ctx: ToolContext, ref: str):
+    name, ds = catalog.resolve(ctx.db, ref)
+    return name, ds, pd.read_parquet(ds.file_path)
+
+
+def save_frame(ctx: ToolContext, df: pd.DataFrame, name: str):
+    """Store a DataFrame as a new dataset (profiled and searchable like an upload)."""
+    stem = Path(name).stem or "result"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / f"{stem}.parquet"
+        data_engine.to_parquet(df, path)  # copes with columns of mixed types
+        ds = dataset_service.ingest_file(ctx.db, path, path.name, index=False)
+    table = next(n for n, d in catalog.tables(ctx.db).items() if d.id == ds.id)
+    return {"id": ds.id, "table": table, "rows": ds.rows, "columns": ds.columns}
+
+
+@tool(core=True)
+def list_datasets(ctx: ToolContext) -> dict:
+    """List every loaded dataset with its table name, size and columns."""
+    return {"datasets": [{"id": d.id, "table": n, "file": d.file_name, "rows": d.rows,
+                          "columns": [c["name"] for c in catalog.columns(d)][:60]}
+                         for n, d in catalog.tables(ctx.db).items()]}
+
+
+@tool(core=True)
+def describe_dataset(ctx: ToolContext, dataset: DatasetRef) -> dict:
+    """Column types, ranges, common values, missing data and ready-made metric formulas for one dataset. Call this before writing SQL for a table you have not seen."""
+    name, ds = catalog.resolve(ctx.db, dataset)
+    cols = []
+    for c in catalog.columns(ds):
+        item = {"name": c["name"], "type": c["semantic_type"]}
+        if c.get("top_values"):
+            item["values"] = [v["value"] for v in c["top_values"][:8]]
+        elif c.get("min") is not None:
+            item["range"] = [c["min"], c["max"]]
+        if c["missing_pct"]:
+            item["missing_pct"] = c["missing_pct"]
+        cols.append(item)
+    p = ds.profile
+    return {"table": name, "rows": ds.rows, "columns": cols, "duplicate_rows": p.get("duplicate_rows"),
+            "metrics": {m["name"]: m["sql"] for m in infer_metrics(name, catalog.columns(ds))},
+            "strongest_correlations": p.get("correlations", [])[:5]}
+
+
+_NOT_ADDITIVE = ("avg", "average", "mean", "median", "min", "max", "rate", "pct", "percent", "share", "ratio", "price", "score")
+
+
+def _derived(columns: list[str], rows: list[list]) -> dict:
+    """Total, shares and change for a simple label + numbers result, computed here so that no model
+    has to do the arithmetic. Shares are of the rows returned, which the key name says."""
+    if not 2 <= len(rows) <= SHOWN_ROWS or len(columns) != 2:
+        return {}
+    label, value = [r[0] for r in rows], [r[1] for r in rows]
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in value) or len(set(map(str, label))) < len(label):
+        return {}
+    out: dict = {}
+    if min(value) >= 0 and sum(value) > 0 and not any(w in columns[1].lower() for w in _NOT_ADDITIVE):
+        out["total_of_these_rows"] = round(sum(value), 2)
+        out["percent_of_these_rows"] = {str(k): round(100 * v / sum(value), 1) for k, v in zip(label, value)}
+    dated = all(re.match(r"(19|20)\d\d(-\d\d|$)", str(k)) for k in label)
+    if dated:
+        first, last = sorted(zip(map(str, label), value))[:: len(label) - 1]
+        if first[1]:
+            out["percent_change"] = {"from": first[0][:10], "to": last[0][:10], "value": round(100 * (last[1] / first[1] - 1), 1)}
+    return {"derived": out} if out else {}
+
+
+@tool(core=True)
+def run_sql(ctx: ToolContext,
+            sql: Annotated[str, Field(description="One read-only DuckDB SELECT. Any loaded tables can be joined.")]) -> dict:
+    """Run a read-only DuckDB SQL query over the loaded datasets. Use it for every total, average, share, ranking or trend; do arithmetic in SQL rather than in your head."""
+    out = catalog.execute(ctx.db, sql, question="(agent)")
+    if not out["ok"]:
+        raise ToolError(" ".join(out["errors"]))
+    r = out["result"]
+    res = {"columns": r["columns"], "rows": r["rows"][:SHOWN_ROWS]}
+    if not r["truncated"]:
+        res["row_count"] = r["row_count"]
+    elif "total_rows" in r:
+        res["row_count"] = r["total_rows"]
+    if not r["truncated"]:
+        res.update(_derived(r["columns"], r["rows"]))
+    if r["truncated"]:
+        total = f"{r['total_rows']} rows in total" if "total_rows" in r else "more rows than could be read"
+        res["note"] = f"The query matches {total}. Only the first {SHOWN_ROWS} are shown; aggregate to use them all."
+    elif r["row_count"] > SHOWN_ROWS:
+        res["note"] = f"Showing the first {SHOWN_ROWS} of {r['row_count']} rows."
+    elif r["row_count"] == 0:
+        res["note"] = "No rows matched. Check the filter values with describe_dataset."
+    return res
+
+
+@tool(core=True)
+def create_chart(ctx: ToolContext,
+                 sql: Annotated[str, Field(description="SELECT returning the x column first, then the y column")],
+                 title: str,
+                 kind: Literal["bar", "hbar", "line"] = "bar") -> dict:
+    """Show the person a chart of a query result. Use line for time, bar for categories, hbar for long labels."""
+    out = catalog.execute(ctx.db, sql, question="(chart)")
+    if not out["ok"]:
+        raise ToolError(" ".join(out["errors"]))
+    r = out["result"]
+    if len(r["columns"]) < 2 or not r["rows"]:
+        raise ToolError("A chart needs at least two columns and one row.")
+    y = next((i for i in range(1, len(r["columns"]))
+              if all(isinstance(row[i], (int, float)) or row[i] is None for row in r["rows"])), None)
+    if y is None:
+        raise ToolError("The second column must be numeric.")
+    limit = 400 if kind == "line" else 40
+    data = [{"x": str(row[0])[:10] if kind == "line" else str(row[0]), "y": row[y]} for row in r["rows"][:limit]]
+    ctx.charts.append({"type": kind, "title": title, "x_label": r["columns"][0], "y_label": r["columns"][y], "data": data,
+                       "sql": sql})  # lets the person pin it to a dashboard
+    return {"shown": True, "points": len(data), "data": [[d["x"], d["y"]] for d in data[:SHOWN_ROWS]]}
+
+
+@tool()
+def find_relationships(ctx: ToolContext) -> dict:
+    """Find which datasets can be joined and on which columns, by comparing the actual values. Use it before joining tables."""
+    return {"relationships": catalog.relationships(ctx.db)}
+
+
+@tool()
+def search_knowledge(ctx: ToolContext, dataset: DatasetRef, query: str) -> dict:
+    """Search one dataset's columns, metric definitions and past successful queries. Useful when a table has many columns."""
+    _, ds = catalog.resolve(ctx.db, dataset)
+    ensure_indexed(ds)
+    c = retrieval.build_context(ds.id, query)
+    return {"matches": [h["text"] for h in c["hits"]], "past_queries": c["examples"]}
+
+
+@tool()
+def search_documents(ctx: ToolContext, query: str, limit: Annotated[int, Field(ge=1, le=15)] = 5) -> dict:
+    """Search the text of added documents (PDF, Word, Markdown). Quote the file name and page when you use a result."""
+    hits = documents.search(ctx.db, query, limit)
+    return {"results": hits} if hits else {"results": [], "note": "No documents matched, or none have been added."}
+
+
+@tool(core=True)
+def compare_groups(ctx: ToolContext, dataset: DatasetRef,
+                   value: Annotated[str, Field(description="Column to compare")],
+                   group: Annotated[str, Field(description="Column that defines the groups")]) -> dict:
+    """Test whether a column really differs between groups (t-test, Kruskal-Wallis or chi-square, with effect size). Use it before calling a difference significant."""
+    _, ds, df = frame(ctx, dataset)
+    for c in (value, group):
+        if c not in df.columns:
+            raise ToolError(f"Unknown column '{c}'. Columns: {', '.join(df.columns)}.")
+    return statistics.compare_groups(df, value, group)
+
+
+@tool()
+def test_relationship(ctx: ToolContext, dataset: DatasetRef,
+                      a: Annotated[str, Field(description="Column or metric (revenue, churn_rate)")],
+                      b: Annotated[str, Field(description="Column or metric")]) -> dict:
+    """Are two things related? Correlation for two numbers, otherwise a test of the difference between groups, with effect size. Use it for "does X affect Y"."""
+    name, ds, df = frame(ctx, dataset)
+    metrics = change.measures(name, catalog.columns(ds))
+    d = pd.DataFrame(index=df.index)
+    for x in (a, b):
+        if x in df.columns:
+            d[x] = df[x]
+        elif x in metrics and not metrics[x].distinct:
+            d[x] = change.load(Path(ds.file_path), name, metrics[x])["__v"].to_numpy()
+        else:
+            raise ToolError(f"Unknown column or metric '{x}'. Columns: {', '.join(df.columns)}. Metrics: {', '.join(metrics)}.")
+    number = {x: pd.api.types.is_numeric_dtype(d[x]) and not pd.api.types.is_bool_dtype(d[x]) and d[x].nunique() > 2 for x in (a, b)}
+    if all(number.values()):
+        r = statistics.correlate(d, a, b)
+        ctx.charts.append({"type": "bar", "title": f"Average {b.replace('_', ' ')} for low to high {a.replace('_', ' ')}", "x_label": a, "y_label": f"average {b}",
+                           "data": r["by_level"]})
+        return r
+    value, group = (a, b) if number[a] else (b, a) if number[b] else (a, b)
+    return statistics.compare_groups(d, value, group)
+
+
+@tool()
+def find_drivers(ctx: ToolContext, dataset: DatasetRef,
+                 measure: Annotated[str, Field(description="Metric such as churn_rate or revenue, or \"average COLUMN\"")]) -> dict:
+    """What is a number related to? Tests every column and reports the ones with a clear difference, with the highest and lowest group. Use it for "what drives X" and "how can I reduce X"."""
+    from app.services import html_report
+    a = html_report.analyse(ctx.db, dataset, measure)
+    clear = [f["column"] for f in a["ranked"] if f["clear"]]
+    for t in a["tiles"]:
+        if t["kind"] in {"bar", "hbar"} and t.get("data") and any(t["title"].endswith(f" by {c.replace('_', ' ')}") for c in clear[:2]):
+            ctx.charts.append({"type": t["kind"], **{k: t[k] for k in ("title", "x_label", "y_label", "data", "sql", "percent") if k in t}})
+    return {"measure": a["measure"].label, "related_columns": clear, "findings": a["findings"],
+            "not_related": [f["column"] for f in a["ranked"] if not f["clear"]],
+            "note": "These columns go together with the number. That does not prove they cause it: test a change on a small group before you roll it out."}
+
+
+@tool(core=True)
+def explain_change(ctx: ToolContext, dataset: DatasetRef,
+                   measure: Annotated[str, Field(description="Metric name from describe_dataset (revenue, churn_rate), \"average COLUMN\", \"total COLUMN\" or rows")],
+                   b: Annotated[str | None, Field(description="The side to explain: a period (2024, 2024-Q2, 2024-05, 2024-05-01..2024-05-14) or a value of split_by. Default: last complete month")] = None,
+                   a: Annotated[str | None, Field(description="What to compare it with. Default: the period before b")] = None,
+                   split_by: Annotated[str | None, Field(description="Column holding a and b. Default: the date column")] = None) -> dict:
+    """Explain why a number went up or down between two periods, or differs between two groups. Splits the difference over every column and reports only those that explain it better than chance. Use it for every "why did X change" question."""
+    name, ds = catalog.resolve(ctx.db, dataset)
+    res = change.explain(Path(ds.file_path), name, catalog.columns(ds), measure, a, b, split_by)
+    if res["explained_by"]:
+        f = res["explained_by"][0]
+        ctx.charts.append({"type": "hbar", "title": f"Change in {res['measure'].replace('_', ' ')} by {f['column'].replace('_', ' ')}, {res['a']} to {res['b']}",
+                           "x_label": f["column"], "y_label": "change", "data": [{"x": p["value"], "y": p["change"]} for p in f["parts"]]})
+    return res
+
+
+@tool(risk="write")
+def create_dashboard(ctx: ToolContext, name: str,
+                     tiles: Annotated[list[dashboards.Tile] | None, Field(description="Leave empty to build tiles automatically from `dataset`")] = None,
+                     dataset: Annotated[str | None, Field(description="Dataset to build an automatic dashboard from")] = None) -> dict:
+    """Save a dashboard the person can open and filter in the web app. Tiles store SQL, so they always show current data. Give either tiles or a dataset."""
+    if not tiles and not dataset:
+        raise ToolError("Give tiles, or a dataset to build them from.")
+    row = dashboards.create(ctx.db, name, tiles, dataset)
+    return {"dashboard_id": row.id, "name": row.name, "tiles": [t["title"] for t in row.tiles], "open": f"/dashboards/{row.id}"}
+
+
+@tool(core=True)
+def check_data_quality(ctx: ToolContext, dataset: DatasetRef) -> dict:
+    """Find problems in a dataset: duplicates, missing values, outliers, numbers stored as text, inconsistent categories."""
+    name, ds, df = frame(ctx, dataset)
+    return {"table": name, **statistics.quality_report(df, ds.profile)}
+
+
+@tool(risk="write")
+def clean_dataset(ctx: ToolContext, dataset: DatasetRef,
+                  steps: Annotated[list[Literal["drop_duplicates", "trim_text", "normalize_case", "parse_numbers",
+                                                "fill_missing", "clip_outliers"]], Field(min_length=1)],
+                  columns: Annotated[list[str] | None, Field(description="Limit to these columns; default all")] = None) -> dict:
+    """Make a cleaned copy of a dataset. The original is never changed. Returns the new table name and a log of every change."""
+    name, _, df = frame(ctx, dataset)
+    out, log = statistics.clean(df, list(steps), columns)
+    return {"new_dataset": save_frame(ctx, out, f"{name}_clean"), "changes": log}
+
+
+@tool(risk="write")
+def save_query_as_dataset(ctx: ToolContext, sql: str,
+                          name: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_ ]{0,50}$")]) -> dict:
+    """Save a query result as a new dataset, for example a joined or aggregated table to train a model on."""
+    out = catalog.execute(ctx.db, sql, question=f"(save as {name})", max_rows=500_000)
+    if not out["ok"]:
+        raise ToolError(" ".join(out["errors"]))
+    r = out["result"]
+    if r["truncated"]:
+        raise ToolError("The result has more than 500,000 rows. Aggregate or filter it first.")
+    df = pd.DataFrame(r["rows"], columns=r["columns"])
+    # Values passed through JSON-friendly types, so restore dates.
+    for c in df.columns:
+        s = df[c].dropna()
+        if len(s) and s.map(lambda v: isinstance(v, str) and len(v) >= 10 and v[4:5] == "-" and v[7:8] == "-").all():
+            df[c] = pd.to_datetime(df[c], errors="coerce")
+    return {"new_dataset": save_frame(ctx, df, name)}
