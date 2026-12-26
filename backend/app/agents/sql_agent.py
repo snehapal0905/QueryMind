@@ -25,6 +25,7 @@ def sql_question(state: AgentState) -> str:
 def make_retriever(ctx: RunContext):
     def retriever(state: AgentState) -> dict:
         t0 = time.perf_counter()
+        ingestion.ensure_indexed(ctx.dataset)
         context = retrieval.build_context(ctx.dataset.id, sql_question(state))
         found = [h.get("column_name") or h["content_type"] for h in context["hits"][:5]]
         summary = f"Retrieved {len(context['hits'])} chunks (hybrid dense+BM25, RRF): {', '.join(map(str, found))}"
@@ -39,7 +40,7 @@ def make_sql_agent(ctx: RunContext):
         t0 = time.perf_counter()
         ds = ctx.dataset
         gen = generate_sql(sql_question(state), ds.table_name, ds.profile, state.get("rag_context", {}))
-        attempt = {"sql": gen["sql"], "explanation": gen["explanation"], "generator": gen["generator"]}
+        attempt = {k: gen.get(k, []) for k in ("sql", "explanation", "generator", "notes")}
         return {"sql": {"attempts": [attempt], "final": None}, "sql_retries": 0,
                 "trace": step("SQL Agent", f"Generated SQL with {gen['generator']}", t0, detail=attempt)}
     return sql_agent
@@ -66,7 +67,8 @@ def make_validator(ctx: RunContext):
         sql_state["attempts"] = attempts
         if not errors:
             sql_state["final"] = current
-            ingestion.remember_example(ctx.dataset, sql_question(state), out["sql"])  # Vanna-style memory
+            if not current.get("notes"):  # only learn from questions that were fully understood
+                ingestion.remember_example(ctx.dataset, sql_question(state), out["sql"])  # Vanna-style memory
             r = out["result"]
             msg = f"Valid read-only query; {r['row_count']} row(s) in {r['execution_ms']} ms"
             return {"sql": sql_state, "trace": step("Result Validator", msg, t0, detail={"sql": out["sql"]})}
@@ -88,7 +90,7 @@ def make_repair(ctx: RunContext):
         gen = generate_sql(sql_question(state), ds.table_name, ds.profile, state.get("rag_context", {}),
                            previous_sql=last["sql"], errors=last["errors"],
                            force_rules=retries >= MAX_SQL_RETRIES or last.get("generator") == "rule-based")
-        attempt = {"sql": gen["sql"], "explanation": gen["explanation"], "generator": gen["generator"]}
+        attempt = {k: gen.get(k, []) for k in ("sql", "explanation", "generator", "notes")}
         sql_state["attempts"] = sql_state["attempts"] + [attempt]
         return {"sql": sql_state, "sql_retries": retries,
                 "trace": step("SQL Repair", f"Retry {retries}/{MAX_SQL_RETRIES} using {gen['generator']}", t0,

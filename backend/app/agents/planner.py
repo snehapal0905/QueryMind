@@ -30,6 +30,10 @@ def rule_plan(question: str, profile: dict) -> dict:
     q = question.lower()
     tasks = detect_tasks(question)
     has_date = any(c["semantic_type"] == "datetime" for c in profile["column_profiles"])
+    if "prediction" in tasks and re.search(r"\b(by|per|across)\b", q) and not re.search(
+            r"predict|classif|model|driv|affect|influenc|importance|regression|estimate", q):
+        # "Which customers are likely to leave, by contract?" compares rates; no model is asked for.
+        tasks = ["sql"] + [t for t in tasks if t != "prediction"]
     if re.search(OVERVIEW, q):
         tasks = ["sql", "anomaly_detection"] + (["forecasting"] if has_date else []) + \
                 [t for t in tasks if t not in {"anomaly_detection", "forecasting"}]

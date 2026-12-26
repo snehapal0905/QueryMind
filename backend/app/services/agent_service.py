@@ -10,6 +10,7 @@ from app.agents.context import RunContext
 from app.agents.graph import build_graph
 from app.database.models import AgentRun, Conversation, Dataset, Insight, Message
 from app.llm import client as llm
+from app.llm.hinglish import to_english
 
 
 def _conversation(db: Session, ds: Dataset, question: str, conversation_id: int | None) -> Conversation:
@@ -43,6 +44,8 @@ def stream_run(db: Session, ds: Dataset, question: str, conversation_id: int | N
     yield {"event": "start", "run_id": run.id, "conversation_id": conv.id}
 
     graph = build_graph(RunContext(dataset=ds, db=db, agent_run_id=run.id))
+    if not llm.is_available():
+        question = to_english(question)
     state: dict = {"question": question, "dataset_id": ds.id, "trace": []}
     t0 = time.perf_counter()
     try:

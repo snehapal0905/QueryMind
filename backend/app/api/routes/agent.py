@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.agents.graph import mermaid
 from app.database import SessionLocal, get_db
 from app.database.models import AgentRun, Dataset
-from app.services import agent_service
+from app.services import accounts, agent_service
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
@@ -29,6 +29,7 @@ def _dataset(db: Session, dataset_id: int) -> Dataset:
 
 @router.post("/run")
 def run(body: AskRequest, db: Session = Depends(get_db)) -> dict:
+    accounts.spend(db, "messages")
     return agent_service.run_once(db, _dataset(db, body.dataset_id), body.question, body.conversation_id)
 
 
@@ -36,7 +37,12 @@ def run(body: AskRequest, db: Session = Depends(get_db)) -> dict:
 def stream(body: AskRequest) -> StreamingResponse:
     """NDJSON stream: one JSON object per line as each agent finishes (live trace in the UI)."""
     db = SessionLocal()
-    ds = _dataset(db, body.dataset_id)
+    try:
+        ds = _dataset(db, body.dataset_id)
+        accounts.spend(db, "messages")
+    except (HTTPException, accounts.LimitReached):
+        db.close()
+        raise
 
     def gen():
         try:

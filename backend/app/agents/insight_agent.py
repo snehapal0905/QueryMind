@@ -15,6 +15,9 @@ from app.agents.state import AgentState, step
 from app.llm import client as llm
 
 
+GRAINS = {"day", "week", "month", "quarter", "year"}
+
+
 def fmt(v) -> str:
     if isinstance(v, float):
         if abs(v) >= 1000:
@@ -25,14 +28,28 @@ def fmt(v) -> str:
     return str(v)
 
 
+def _show(name: str, v) -> str:
+    """A rate column is a fraction; people read it as a percentage."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if name.endswith("_rate") and 0 <= v <= 1:
+            return f"{100 * v:.1f}%"
+        if name.startswith("percent"):
+            return f"{v}%"
+    return fmt(v)
+
+
 def sql_findings(question: str, final: dict) -> list[dict]:
     res = final["result"]
     cols, rows = res["columns"], res["rows"]
     out = []
     if not rows:
         return out
+    if len(rows) == 1 and len(cols) == 3 and cols[-1] == "percent_of_total":
+        out.append({"finding": f"{rows[0][0]} accounts for {rows[0][2]}% of total {cols[1].replace('_', ' ')} ({fmt(rows[0][1])}).",
+                    "evidence": "SQL result", "source": "sql"})
+        return out
     if len(cols) == 1 or len(rows) == 1:
-        pairs = ", ".join(f"{c} = {fmt(v)}" for c, v in zip(cols, rows[0]))
+        pairs = ", ".join(f"{c.replace('_', ' ')} = {str(v)[:10] if c in GRAINS else _show(c, v)}" for c, v in zip(cols, rows[0]))
         out.append({"finding": f"Answer: {pairs}.", "evidence": "SQL result", "source": "sql"})
         return out
     label, value = cols[0], cols[-1]
@@ -46,15 +63,24 @@ def sql_findings(question: str, final: dict) -> list[dict]:
                     "evidence": f"max over {len(rows)} periods", "source": "sql"})
         out.append({"finding": f"Lowest {label}: {str(low[0])[:10]} with {value} = {fmt(low[-1])}.",
                     "evidence": f"min over {len(rows)} periods", "source": "sql"})
+        first, last = sorted(rows, key=lambda r: str(r[0]))[:: len(rows) - 1]
+        if first[-1] and last[-1] is not None:
+            change = (last[-1] / first[-1] - 1) * 100
+            out.insert(0, {"finding": f"From {str(first[0])[:10]} to {str(last[0])[:10]}, {value} changed by {change:+.1f}%.",
+                           "evidence": f"{fmt(first[-1])} to {fmt(last[-1])}", "source": "sql"})
     else:
-        additive = not value.startswith(("avg", "max", "min")) and not value.endswith("rate")
+        additive = not value.startswith(("avg", "max", "min", "percent")) and not value.endswith("rate")
         share = f" ({top[-1] / sum(nums) * 100:.1f}% of the total shown)" if additive and sum(nums) else ""
-        out.append({"finding": f"{fmt(top[0])} ranks first on {value} with {fmt(top[-1])}{share}.",
+        name = value.replace("_", " ")
+        rising = len(rows) > 1 and None not in (top[-1], rows[-1][-1]) and top[-1] < rows[-1][-1]
+        out.append({"finding": f"{top[0]} {'is lowest' if rising else 'ranks first'} on {name} with {_show(value, top[-1])}{share}.",
                     "evidence": f"row 1 of {len(rows)}", "source": "sql"})
         if len(rows) >= 2 and isinstance(rows[-1][-1], (int, float)) and rows[-1][-1]:
-            ratio = top[-1] / rows[-1][-1]
-            out.append({"finding": f"{fmt(rows[-1][0])} is last with {fmt(rows[-1][-1])}; "
-                                   f"the gap between first and last is {ratio:.1f}x.",
+            if len(rows) == 2:
+                gap = f"the difference is {_show(value, round(abs(top[-1] - rows[-1][-1]), 4))}"
+            else:
+                gap = f"the highest is {max(top[-1], rows[-1][-1]) / min(top[-1], rows[-1][-1]):.1f}x the lowest" if top[-1] > 0 and rows[-1][-1] > 0 else ""
+            out.append({"finding": f"{rows[-1][0]} is {'highest' if rising else 'last'} with {_show(value, rows[-1][-1])}{'; ' + gap if gap else ''}.",
                         "evidence": f"row {len(rows)} of {len(rows)}", "source": "sql"})
     return out
 
@@ -96,7 +122,8 @@ def ml_findings(ml: dict) -> tuple[list[dict], list[str], list[str]]:
         f = ml["forecasting"]
         nxt = f["forecast"][0]
         findings.append({"finding": f"Forecast {f['measure']} for {nxt['period']}: {fmt(nxt['value'])} "
-                                    f"(range {fmt(nxt['lower'])} – {fmt(nxt['upper'])}).",
+                                    f"(range {fmt(nxt['lower'])} – {fmt(nxt['upper'])})."
+                                    + "".join(f" {x['period']}: {fmt(x['value'])}." for x in f["forecast"][1:6]),
                          "evidence": f["selection_reason"], "source": "ml"})
         last = f["history"][-1]["value"]
         change = (nxt["value"] - last) / last * 100 if last else 0
@@ -134,7 +161,7 @@ def make_insight_agent(ctx: RunContext):
                 summary, writer = out.get("summary") or summary_template, llm.model_name()
             except llm.LLMUnavailable:
                 pass
-        insights = {"summary": summary, "summary_template": summary_template, "writer": writer,
+        insights = {"notes": (final or {}).get("notes") or [], "summary": summary, "summary_template": summary_template, "writer": writer,
                     "findings": findings, "recommendations": recs, "limitations": limits}
         return {"insights": insights, "charts": charts,
                 "trace": step("Insight Agent", f"{len(findings)} finding(s), {len(charts)} chart(s), summary by {writer}", t0)}
