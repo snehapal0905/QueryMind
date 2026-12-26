@@ -1,0 +1,26 @@
+# Render blueprint: dashboard.render.com -> New -> Blueprint -> pick this repository.
+# People sign up with an email and see only their own data.
+# The free plan has no persistent disk: ACCOUNTS, uploads and history are cleared on every restart.
+# For real customers use a paid plan with a disk mounted at /data and STORAGE_DIR=/data, and back it up.
+services:
+  - type: web
+    name: querymind
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: QUERYMIND_ACCOUNTS
+        value: "1"
+      - key: FORWARDED_ALLOW_IPS   # trust Render's proxy, so sign-in limits see the real address
+        value: "*"
+      - key: PUBLIC_URL            # https://your-app.onrender.com, used in password reset mails
+        sync: false
+      - key: SMTP_HOST             # optional; without mail there is no "Forgot password?"
+        sync: false
+      - key: EMBEDDING_BACKEND
+        value: hashing
+      - key: LLM_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY   # optional; leave empty for rule-based mode
+        sync: false
