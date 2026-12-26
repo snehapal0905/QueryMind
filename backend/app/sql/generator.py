@@ -13,8 +13,10 @@ from __future__ import annotations
 import re
 
 from app.llm import client as llm
-from app.rag.chunking import infer_metrics
+from app.rag.chunking import column_roles, infer_metrics
 from app.rag.embeddings import tokenize
+from app.sql.conditions import date_conditions, flag_condition, numeric_conditions, value_conditions
+from app.sql.conditions import stem as _stem
 
 SQL_SYSTEM = """You are QueryMind's SQL agent. Write ONE read-only DuckDB SQL query.
 Rules:
@@ -61,12 +63,6 @@ def llm_sql(question: str, table: str, profile: dict, context: dict,
 
 # --------------------------------------------------------------------------- rule-based
 
-def _stem(w: str) -> str:
-    if w.endswith("ies") and len(w) > 4:
-        return w[:-3] + "y"
-    return w[:-1] if w.endswith("s") and not w.endswith("ss") else w
-
-
 # Everyday words for common flag columns ("likely to leave" -> churn).
 _LEAVE = r"\b(leav(e|es|ing)|quit(s|ting)?|cancel\w*|attrition)\b"
 SYNONYMS = {"churn": _LEAVE, "churned": _LEAVE}
@@ -77,21 +73,35 @@ def _synonym(q: str, col: str) -> re.Match | None:
     return re.search(pattern, q) if pattern else None
 
 
+UNITS = {"months", "month", "days", "years", "hours", "minutes", "usd", "eur", "inr", "pct", "kg", "cm", "km"}
+# Adding these up means nothing, so without a word like "total" the average is meant.
+_NOT_ADDITIVE = re.compile(r"(^|_)(unit_)?(price|rate|score|rating|age|discount|pct|percent|temperature|tenure|height|weight|speed)(_|$)")
+_NOT_HANDLED = re.compile(r"\b(correlat\w*|percentile|standard deviation|variance|cumulative|running total|moving average|"
+                          r"growth|month over month|year over year|if we|would|why|difference between)\b")
+
+
+def _named(q: str, name: str) -> re.Match | None:
+    """A column's full name in the question. Short names must be whole words; longer ones may have an ending."""
+    ending = r"s?(?![a-z0-9])" if len(name) <= 4 else ""
+    return re.search(rf"(?<![a-z0-9]){re.escape(name)}{ending}", q)
+
+
 def _mentions(q: str, toks: set[str], col: str) -> bool:
     words = col.lower().split("_")
     name = col.lower().replace("_", " ")
-    if name in q or _synonym(q, col):
+    if _named(q, name) or _synonym(q, col):  # whole words: "age" is not in "average"
         return True
     stems = {_stem(w) for w in toks}
-    meaningful = [w for w in words if w not in {"id", "of", "the", "is"} and len(w) > 2]
+    # A unit in the name is often left out: "tenure" means tenure_months.
+    meaningful = [w for w in words if w not in {"id", "of", "the", "is"} | UNITS and len(w) > 2]
     return bool(meaningful) and all(_stem(w) in stems for w in meaningful)
 
 
 def _position(q: str, col: str) -> int:
     """Where the question first mentions a column, so dimensions keep the question's order."""
     name = col.lower().replace("_", " ")
-    if name in q:
-        return q.index(name)
+    if exact := _named(q, name):
+        return exact.start()
     hits = [m.start() for w in col.lower().split("_") if len(w) > 2
             for m in [re.search(rf"\b{re.escape(_stem(w))}", q)] if m]
     syn = _synonym(q, col)
@@ -101,34 +111,96 @@ def _position(q: str, col: str) -> int:
 FLAG_VALUES ={"yes", "no", "true", "false", "1", "0", "y", "n"}
 
 
-def _value_filters(q: str, cols: list[dict], skip: set[str]) -> list[str]:
-    filters = []
-    for c in cols:
-        if c["name"] in skip or c["semantic_type"] not in {"categorical", "boolean"}:
-            continue
-        for v in c.get("top_values", []):
-            val = str(v["value"])
-            if len(val) > 2 and re.search(rf"\b{re.escape(val.lower())}\b", q):
-                filters.append(f"{c['name']} = '{val.replace(chr(39), chr(39) * 2)}'")
-                break
-    return filters
+def _entity_column(q: str, cols: list[dict]) -> tuple[str, str] | None:
+    """Column for the thing being ranked ("top 10 customers", "which products"): name, then ID, then category."""
+    m = re.search(rf"\b(?:(?:top|bottom|best|worst|which)\s+(?:(?:\d+|{'|'.join(WORD_NUM)})\s+)?|by |per |each )([a-z]+)", q)
+    if not m or len(m.group(1)) < 3:
+        return None
+    noun = _stem(m.group(1))
+    usable = [c["name"] for c in cols if c["semantic_type"] in {"identifier", "text", "categorical"}]
+    for wanted in (f"{noun}_name", noun, f"{noun}_id"):
+        if match := next((c for c in usable if c.lower() == wanted), None):
+            return match, noun
+    match = next((c["name"] for c in cols if c["semantic_type"] == "categorical"
+                  and noun in {_stem(w) for w in c["name"].lower().split("_")}), None)
+    return (match, noun) if match else None
+
+
+def _example(numeric: list[str], dims: list[str]) -> str:
+    measure = f"average {numeric[0]}" if numeric else "how many rows"
+    return (measure + (f" by {dims[0]}" if dims else "")).replace("_", " ")
+
+
+NESTED = re.compile(r"\b(in|for|from|of|within|at|by) the \w+(?: \w+)? (?:with|that has|having) the "
+                    r"(highest|lowest|most|least|best|worst|largest|smallest|biggest)\b")
+SHARE = re.compile(r"\b(percent\w*|share|proportion|fraction)\s+of\b|%\s+of\b")
+
+
+def _share_sql(table: str, measure: str, alias: str, group_dims: list[str], value_where: list[str],
+               other_where: list[str], dims: list[str]) -> str | None:
+    """"What percentage of revenue comes from West?" needs the total over every region, so the
+    region filter is applied after the shares are computed, not before. The total is computed on
+    its own, because distinct counts of the parts do not add up to the distinct count of the whole."""
+    if len(value_where) > 1:
+        return None  # "Groceries in West": unclear what the total is
+    asked = value_where
+    if asked:
+        dim = next((d for d in dims if asked[0].startswith(f"{d} ")), None)
+    else:
+        dim = group_dims[0] if group_dims else None
+    if dim is None:
+        return None
+    where = other_where + [f"{dim} IS NOT NULL"]
+    raw = measure[len("ROUND("):-len(", 2)")] if measure.startswith("ROUND(") else measure
+    conditions = " AND ".join(where)
+    inner = (f"SELECT {dim}, {measure} AS {alias}, ROUND(100.0 * ({raw}) / (SELECT {raw} FROM {table} WHERE {conditions}), 1) "
+             f"AS percent_of_total\nFROM {table}\nWHERE {conditions}\nGROUP BY {dim}")
+    if asked:
+        return f"SELECT * FROM (\n{inner}\n) AS shares\nWHERE {asked[0]}"
+    return f"{inner}\nORDER BY percent_of_total DESC\nLIMIT 50"
 
 
 def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     q = question.lower()
-    toks = set(tokenize(question))
     cols = profile["column_profiles"]
     metrics = {m["name"]: m["sql"] for m in infer_metrics(table, cols)}
     numeric = [c["name"] for c in cols if c["semantic_type"] == "numeric"]
     dims = [c["name"] for c in cols if c["semantic_type"] in {"categorical", "boolean"}]
     dates = [c["name"] for c in cols if c["semantic_type"] == "datetime"]
 
+    # ---- conditions first, so their words are not read again as measures or groupings
+    if not_handled := _NOT_HANDLED.search(q):
+        unsupported = f"The built-in rules do not cover \"{not_handled.group(0)}\", so this may answer only part of the question."
+    else:
+        unsupported = ""
+    limit_match = re.search(r"\b(?:top|bottom|best|worst|which)\s+(\d+|" + "|".join(WORD_NUM) + r")\b", q)
+    q, num_where, having, notes = numeric_conditions(q, numeric)
+    q, date_where, many_periods, date_notes = date_conditions(q, table, dates)
+    notes += date_notes + ([unsupported] if unsupported else [])
+    if NESTED.search(q):
+        notes.append("This question has two steps (find the top group, then look inside it). Only a simple breakdown "
+                     "is shown, so it may not answer the question.")
+    toks = set(tokenize(q))
+
     # ---- measure
     measure, alias = "COUNT(*)", "row_count"
-    mentioned_num = [c for c in numeric if _mentions(q, toks, c)]
+    mentioned_num = sorted((c for c in numeric if _mentions(q, toks, c)), key=lambda c: _position(q, c))
+    quantity = column_roles(cols).get("quantity")
+    names_group = any(_mentions(q, toks, d) for d in dims) or _entity_column(q, cols) is not None \
+        or any(re.search(rf"\b{k}\b", q) for k in TIME_GRAINS)
     boolean_cols = [c["name"] for c in cols if c["semantic_type"] == "boolean"
                     and {str(v["value"]).lower() for v in c.get("top_values", [])} <= FLAG_VALUES]
-    flags = [b for b in boolean_cols if _mentions(q, toks, b)]
+    flags = [b for b in boolean_cols if _mentions(q, toks, b)  # "survival rate" -> survived
+             or ("_" not in b and len(b) >= 6 and re.search(rf"\b{re.escape(b.lower()[:6])}\w*\s+rate\b", q))]
+    flag_where = []
+    for b in list(flags):
+        stem_word = r"\W+".join(re.escape(_stem(w)) for w in b.lower().split("_"))
+        words = rf"{stem_word}(?:e?d|s)?" + (f"|{SYNONYMS[b.lower()]}|left" if b.lower() in SYNONYMS else "")
+        positive = re.search(r"= '([^']*)'", metrics[f"{b}_rate"]).group(1)
+        if condition := flag_condition(q, b, positive, words):
+            flag_where.append(condition)
+            flags.remove(b)
+    asks_share = bool(re.search(r"\b(percent\w*|share|proportion|fraction)\s+of\b|%\s+of\b", q))
     rate_word = re.search(r"\b(rate|percent|share|proportion|likely)", q)
     if rate_word and len(flags) > 1:
         # "Churn rate for senior citizens": the rate belongs to the flag named just before it.
@@ -139,18 +211,31 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
         measure, alias = metrics["average_order_value"], "avg_order_value"
     elif re.search(r"revenue|sales|money|income|earn|turnover", q) and "revenue" in metrics:
         measure, alias = metrics["revenue"], "revenue"
+        if re.search(r"\b(average|avg|mean)\b", q):
+            if any(re.search(rf"\b{k}\b", q) for k in TIME_GRAINS):
+                notes.append("This shows total revenue for each period, not an average.")
+            else:
+                measure, alias = "AVG" + metrics["revenue"][3:], "avg_revenue"
     elif rate_col and re.search(r"rate|percent|share|proportion|likely|%", q):
         measure, alias = metrics[f"{rate_col}_rate"], f"{rate_col}_rate"
     elif mentioned_num:
         col = mentioned_num[0]
         if re.search(r"average|avg|mean|typical", q):
             measure, alias = f"AVG({col})", f"avg_{col}"
-        elif re.search(r"max|maximum|largest|biggest|highest", q) and not dims:
+        elif re.search(r"\bmedian\b", q):
+            measure, alias = f"MEDIAN({col})", f"median_{col}"
+        elif re.search(r"\b(max|maximum|largest|biggest|highest|most expensive)\b", q) and not names_group:
             measure, alias = f"MAX({col})", f"max_{col}"
+        elif re.search(r"\b(lowest|cheapest)\b", q) and not names_group:
+            measure, alias = f"MIN({col})", f"min_{col}"
         elif re.search(r"\bmin\b|minimum|smallest", q):
             measure, alias = f"MIN({col})", f"min_{col}"
+        elif _NOT_ADDITIVE.search(col.lower()) and not re.search(r"\b(total|sum)\b", q):
+            measure, alias = f"AVG({col})", f"avg_{col}"
         else:
             measure, alias = f"SUM({col})", f"total_{col}"
+    elif quantity and re.search(r"\bunits\b|\bitems? sold\b", q):
+        measure, alias = f"SUM({quantity})", "units_sold"
     elif re.search(r"customers?|buyers?|clients?", q) and re.search(r"how many|number|count|unique", q) \
             and "customer_count" in metrics:
         measure, alias = metrics["customer_count"], "customers"
@@ -158,7 +243,12 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
         measure, alias = metrics["order_count"], "orders"
     elif rate_col:
         measure, alias = metrics[f"{rate_col}_rate"], f"{rate_col}_rate"
-    measure = f"ROUND({measure}, 2)" if alias != "row_count" else measure
+    if re.search(r"\brate\b", q) and not alias.endswith("_rate") and "rate" not in alias:
+        notes.append("I could not tell which rate you mean, so this is not a rate. Try naming a yes/no column.")
+    small = alias.endswith("_rate") or any(  # two decimals would hide the differences between shares
+        c["name"] in alias and c.get("max") is not None and abs(c["max"]) <= 1 for c in cols if c["semantic_type"] == "numeric")
+    raw_measure = measure
+    measure = f"ROUND({measure}, {4 if small else 2})" if alias != "row_count" else measure
 
     # ---- grouping: time grain or categorical dimension
     grain = next((g for k, g in TIME_GRAINS.items() if re.search(rf"\b{k}\b", q)), None)
@@ -167,6 +257,17 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     rate_measured = rate_col is not None and alias == f"{rate_col}_rate"
     group_dims = sorted((d for d in dims if _mentions(q, toks, d) and not (rate_measured and d == rate_col)),
                         key=lambda d: _position(q, d))
+    if grain and not dates and not any({grain, f"{grain}ly", f"{grain}s"} & set(c["name"].lower().split("_")) for c in cols):
+        notes.append(f"This data has no date column, so nothing could be split by {grain}.")
+    if many_periods and not grain:
+        grain = "year"  # "compare 2023 and 2024"
+    if not group_dims and not (grain and dates):
+        entity = _entity_column(q, cols)
+        if entity and entity[0] != rate_col:
+            group_dims = [entity[0]]
+            if entity[0].lower() not in {entity[1], f"{entity[1]}_id", f"{entity[1]}_name"}:
+                notes.append(f"There is no separate \"{entity[1]}\" column, so results are grouped by "
+                             f"{entity[0].replace('_', ' ')}.")
     select, group_by, order = [], [], f"{alias} DESC"
     ranking = bool(re.search(r"which|highest|most|best|peak|top|lowest|least|worst", q))
     if grain and dates:
@@ -180,19 +281,48 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
         order = f"{alias} ASC"
     select.append(f"{measure} AS {alias}")
 
-    where = _value_filters(q, cols, set(group_dims)) + [f"{d} IS NOT NULL" for d in group_dims[:2]]
-    m = re.search(r"\btop\s+(\d+|" + "|".join(WORD_NUM) + r")\b", q)
+    value_where = value_conditions(q, cols, {rate_col} if rate_measured else set())
+    if re.search(r"\b(than|versus|vs|compared?|difference)\b", q) and not group_dims:
+        pair = next((w for w in value_where if " IN (" in w and " NOT " not in w), None)
+        if pair:  # "higher on Fiber than on DSL": show both sides
+            group_dims = [pair.split(" ")[0]]
+            select.insert(0, group_dims[0])
+            group_by.append(group_dims[0])
+    share_of = flag_where + num_where
+    if asks_share and share_of and not value_where and not group_by and alias in {"row_count", "customers", "orders"}:
+        # "What percentage of customers never opened a ticket": the condition is what is measured
+        condition = " AND ".join(share_of)
+        sql = (f"SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE {condition}) / COUNT(*), 1) AS percent_of_rows\nFROM {table}"
+               + (f"\nWHERE {' AND '.join(date_where)}" if date_where else ""))
+        return {"sql": sql, "explanation": f"Computes the percentage of rows where {condition}.", "generator": "rule-based", "notes": notes}
+    where = value_where + flag_where + num_where + date_where + [f"{d} IS NOT NULL" for d in group_dims[:2]]
+    m = limit_match
     limit = (int(m.group(1)) if m.group(1).isdigit() else WORD_NUM[m.group(1)]) if m else 50
+    if alias == "row_count" and not group_by and len(where) == 0 \
+            and not re.search(r"how many|number|count|rows|records|total|size", q):
+        notes.append("I could not match this question to the columns in your data, so this is only the row count. "
+                     "Try naming a column, for example \"" + _example(numeric, dims) + "\".")
+
+    if SHARE.search(q) and not rate_measured and not grain and (alias == "row_count" or re.match(r"(SUM|COUNT)\(", raw_measure)):
+        shared = _share_sql(table, measure, alias, group_dims, value_where, flag_where + num_where + date_where, dims)
+        if shared:
+            return {"sql": shared, "explanation": f"Computes the share of total {alias.replace('_', ' ')}.",
+                    "generator": "rule-based", "notes": notes}
 
     sql = f"SELECT {', '.join(select)}\nFROM {table}"
     if where:
         sql += "\nWHERE " + " AND ".join(where)
     if group_by:
-        sql += f"\nGROUP BY {', '.join(group_by)}\nORDER BY {order}"
+        sql += f"\nGROUP BY {', '.join(group_by)}"
+        if having:
+            sql += "\nHAVING " + " AND ".join(h.format(measure=measure) for h in having)
+        sql += f"\nORDER BY {order}"
+    elif having:
+        notes.append("The condition on the total was not applied because the question does not name a group.")
     sql += f"\nLIMIT {limit}"
     expl = f"Computes {alias.replace('_', ' ')}" + (f" by {', '.join(group_dims)}" if group_dims else "") \
         + (f" per {grain}" if grain and dates else "") + (f" where {' and '.join(where)}" if where else "") + "."
-    return {"sql": sql, "explanation": expl, "generator": "rule-based"}
+    return {"sql": sql, "explanation": expl, "generator": "rule-based", "notes": notes}
 
 
 def generate_sql(question: str, table: str, profile: dict, context: dict,

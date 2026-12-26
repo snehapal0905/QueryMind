@@ -25,7 +25,7 @@ def safe_execute(db: Session | None, ds: Dataset, sql: str, question: str = "",
             res = data_engine.run_query(check.sql, ds.table_name, Path(ds.file_path))
             out.update(ok=True, result=res.to_dict())
         except (duckdb.Error, TimeoutError) as exc:
-            out["errors"] = [f"Execution error: {str(exc).splitlines()[0]}"]
+            out["errors"] = [f"The query did not run: {str(exc).splitlines()[0]}"]
     if db is not None:
         db.add(SqlQuery(agent_run_id=agent_run_id, dataset_id=ds.id, question=question, query=check.sql,
                         success=out["ok"], error="; ".join(out["errors"]),
