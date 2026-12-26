@@ -1,0 +1,78 @@
+"""Hinglish questions for the built-in rules: "region wise revenue dikhao" -> "show revenue by region".
+
+AI models understand Hinglish themselves and get the original text. Only words that carry meaning for
+an analysis are mapped, and only when the text clearly contains Hindi, so English is never touched.
+"""
+from __future__ import annotations
+
+import re
+
+# Words that are Hindi and not also English words or likely column values.
+_CLEAR = re.compile(r"\b(kya|kitn[aei]|kitney|sabse|dikhao|dikha|batao|bata|bana[od]?|banao|banado|karo|kardo|kyu|kyun|kyon|hai|hain|"
+                    r"zyada|jyada|jyaada|zyaada|hisaab|hisab|mein|mujhe|mera|mere|meri|kaun|kaunsa|kaunse|konsa|konse|kaunsi|konsi|kis|kiska|kiski|"
+                    r"har|ausat|mahin[ae]|saal|pichl[ae]|agl[ae]|gir[ai]?|gaya|gayi|gaye|badha|badhi|badh|chahiye|nikalo|karke|kaise|wala|wale|saaf|"
+                    r"theek|thik|bikri|kamai|grahak|tulna|galti|dikkat|raha|rahe|rahi|unka|jinka|baare|karna|jinke|jinki|wise)\b", re.I)
+
+_STEPS: list[tuple[str, str]] = [
+    (r"\bsabse\s+(?:zyada|jyada|jyaada|zyaada|bad[aei]|unch[ae]|mehng[ae]|accha|achha)\b", "highest"),
+    (r"\bsabse\s+(?:kam|chhot[aei]|chot[aei]|sast[aei]|kharab|bekar)\b", "lowest"),
+    (r"\b(\d[\d,.]*)\s+se\s+(?:zyada|jyada|jyaada|zyaada|upar|bad[aei])\b", r"greater than \1"),
+    (r"\b(\d[\d,.]*)\s+se\s+(?:kam|neeche|niche|chhot[aei])\b", r"less than \1"),
+    (r"\b(?:kam\s+(?:hua|hui|hue|ho\s+gay[aie])|gir\s+gay[aie]|gir[aei]|ghat\s+gay[aie]|ghat[aei])\b", "fell"),
+    (r"\b(?:zyada\s+(?:hua|hui|hue)|badh\s+gay[aie]|badh[aei])\b", "increased"),
+    (r"\b(?:kyu|kyun|kyon|kis\s+wajah\s+se)\b", "why"),
+    (r"\b(?:kitn[aei]\s+(?:percent|pratishat|%))\b", "what percentage of"),
+    (r"\bkitn[ei]\s+(?:log|grahak)\b", "how many customers"),
+    (r"\bkitn[ei]\b", "how many"),
+    (r"\b(?:total\s+)?kitn?a\b", "total"),
+    (r"\bkul\b", "total"),
+    (r"\bausat(?:an)?\b", "average"),
+    (r"\bmahin[ae]\b", "month"), (r"\bsaal\b", "year"), (r"\bhaft[ae]\b", "week"),
+    (r"\bpichl[aei]\b", "last"), (r"\bagl[aei]\b", "next"),
+    (r"\bbikri\b", "sales"), (r"\bkamai\b", "revenue"), (r"\bgrahak(?:on)?\b", "customers"),
+    (r"\b(?:galtiya+n?|galti|dikkat(?:ein|en)?|gadbad)\b", "problems"),
+    (r"\b(?:saaf|clean)\s+(?:kar\s*(?:do|o|ke\s+do)?|karo|kardo)\b", "clean"),
+    (r"\b(?:ke\s+)?ba+re\s+(?:mein|me|mai)\b", "about"), (r"\bkaise\b", "how to"),
+    (r"\bkam\s+kar(?:e|en|ein|na|ne|u|un)\b", "reduce"), (r"\bbadha(?:ye|ne|na|yen|u|un)\b", "increase"),
+    (r"\btulna\b", "compare"), (r"\banumaan\b", "forecast"),
+    (r"\b(?:bana\s*(?:o|do|ke\s+do|dijiye)|banado|taiy+ar\s+kar(?:o|\s+do))\b", "create"),
+    (r"\b(?:dikha\s*(?:o|do|dijiye)|bata\s*(?:o|do|dijiye)|nikal(?:o|\s+do)|de\s+do|dedo)\b", "show"),
+    (r"\b(?:check|train|compare|analyse|analyze|predict)\s+kar(?:o|\s+do|ke\s+(?:do|batao))\b", lambda m: m[0].split()[0]),
+]
+_FILLER = re.compile(r"\b(?:ka|ki|ke|ko|kaa|hai|hain|tha|thi|the|h|mein|me|mai|se|ne|to|toh|bhi|hi|mera|mere|meri|mujhe|humara|hamara|hamare|apna|"
+                     r"kya|kar|karo|kardo|karke|karna|chahiye|zara|jara|please|plz|bhai|yaar|yr|ekdum|ekdam|ho|hua|hui|hue|gaya|gayi|gaye|raha|rahe|rahi|"
+                     r"liye|wala|wale|wali|aa|aaya|aayi|aata|aati|hota|hoti|hote|hoga|hogi|honge|show)\b", re.I)
+
+
+def is_hinglish(text: str) -> bool:
+    return bool(_CLEAR.search(text))
+
+
+def to_english(text: str) -> str:
+    if not is_hinglish(text):
+        return text
+    # A quoted value, and "South ka revenue" -> "revenue for South", must keep its spelling.
+    t = " " + text.strip().rstrip("?.!। ") + " "
+    for pattern, new in _STEPS:
+        t = re.sub(pattern, new, t, flags=re.I)
+    groups: list[str] = []
+
+    def by(m: re.Match) -> str:
+        groups.append(m[1])
+        return " "
+    # "region wise", "contract ke hisaab se", "har month", "region by region"
+    t = re.sub(r"\b([\w-]+)[\s-]+(?:wise|ke\s+(?:hisaab|hisab|anusar|according)(?:\s+(?:se|to))?)\b", by, t, flags=re.I)
+    t = re.sub(r"\b(?:har|prati)\s+(?:ek\s+)?([\w-]+)(?:\s+(?:ka|ki|ke|mein|me|se)\b)?", by, t, flags=re.I)
+    which = re.search(r"\b(?:kis|kaun\s*s[aei]|kons[aei]|kaun)\s+([\w-]+)(?:\s+(?:ka|ki|ke|mein|me|ne|se)\b)?", t, re.I)
+    if which:
+        t = t[:which.start()] + " " + t[which.end():]
+    joined = re.sub(r"\baur\b", "and", t, flags=re.I)
+    words = re.sub(r"\s+", " ", _FILLER.sub(" ", joined)).strip()
+    if which:
+        words = f"which {which[1]} has {words}"
+    words = re.sub(r"^(.*?\bhas )?((?:(?!how many|which)[\w-]+ ){0,2}[\w-]+) (highest|lowest)$", lambda m: f"{m[1] or ''}{m[3]} {m[2]}", words)
+    if groups:
+        words += " by " + " and ".join(groups)
+    if m := re.match(r"(.*\S)\s+why\s+(fell|increased)\b(.*)", words, re.I):  # "revenue june why fell"
+        words = f"why {m[1]} {m[2]}{m[3]}"
+    return words.strip() or text
