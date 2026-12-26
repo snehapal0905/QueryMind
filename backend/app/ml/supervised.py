@@ -15,13 +15,14 @@ import time
 import numpy as np
 import pandas as pd
 from sklearn.dummy import DummyClassifier, DummyRegressor
-from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor, \
-    RandomForestClassifier, RandomForestRegressor
+from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor, HistGradientBoostingClassifier, \
+    HistGradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor, StackingClassifier, \
+    StackingRegressor
 from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import accuracy_score, f1_score, mean_absolute_error, precision_score, r2_score, \
     recall_score, roc_auc_score, root_mean_squared_error
-from sklearn.model_selection import KFold, StratifiedKFold, cross_val_score, train_test_split
+from sklearn.model_selection import KFold, StratifiedKFold, cross_val_predict, cross_val_score, train_test_split
 from sklearn.pipeline import Pipeline
 
 from app.ml.preprocessing import as_object, build_preprocessor, sample, usable_features
@@ -38,6 +39,39 @@ def detect_problem(y: pd.Series) -> str:
     return "regression"
 
 
+def _thorough(problem: str) -> dict:
+    """Extra candidates for mode="thorough": two more tree families and a stack of all three."""
+    if problem == "classification":
+        et = ExtraTreesClassifier(n_estimators=200, min_samples_leaf=2, class_weight="balanced", n_jobs=-1, random_state=42)
+        hgb = HistGradientBoostingClassifier(learning_rate=0.06, class_weight="balanced", random_state=42)
+        rf = RandomForestClassifier(n_estimators=100, max_depth=10, class_weight="balanced", n_jobs=-1, random_state=42)
+        stack = StackingClassifier([("et", et), ("hgb", hgb), ("rf", rf)], cv=3,
+                                   final_estimator=LogisticRegression(class_weight="balanced", max_iter=1000))
+    else:
+        et = ExtraTreesRegressor(n_estimators=200, min_samples_leaf=2, n_jobs=-1, random_state=42)
+        hgb = HistGradientBoostingRegressor(learning_rate=0.06, random_state=42)
+        rf = RandomForestRegressor(n_estimators=100, max_depth=12, n_jobs=-1, random_state=42)
+        stack = StackingRegressor([("et", et), ("hgb", hgb), ("rf", rf)], cv=3, final_estimator=Ridge())
+    return {"Extra Trees": et, "Balanced Gradient Boosting": hgb, "Stacked ensemble": stack}
+
+
+def _calibrate(pipe, X_tr, y_tr, cv, binary: bool, problem: str) -> dict:
+    """Extras a saved model needs, learned from out-of-fold predictions on the training split only.
+
+    Binary classification: the probability cut-off with the best F1 (0.5 is rarely best on
+    imbalanced data). Regression: the 90% quantile of absolute errors, a conformal-style
+    interval width that does not assume normally distributed errors.
+    """
+    if problem == "regression":
+        oof = cross_val_predict(pipe, X_tr, y_tr, cv=cv, n_jobs=1)
+        return {"interval_90": float(np.quantile(np.abs(y_tr - oof), 0.9))}
+    if not binary:
+        return {}
+    proba = cross_val_predict(pipe, X_tr, y_tr, cv=cv, method="predict_proba", n_jobs=1)[:, 1]
+    grid = np.linspace(0.1, 0.9, 33)
+    return {"threshold": float(max(grid, key=lambda t: f1_score(y_tr, proba >= t, zero_division=0)))}
+
+
 def _candidates(problem: str, n_classes: int) -> dict:
     if problem == "classification":
         models = {
@@ -47,7 +81,7 @@ def _candidates(problem: str, n_classes: int) -> dict:
                                                     class_weight="balanced", random_state=42),
         }
         if XGBClassifier is None:
-            models["Gradient Boosting"] = GradientBoostingClassifier(n_estimators=150, random_state=42)
+            models["Gradient Boosting"] = HistGradientBoostingClassifier(random_state=42)
         else:
             models["XGBoost (gradient boosting)"] = XGBClassifier(n_estimators=300, max_depth=5, learning_rate=0.08,
                                               eval_metric="logloss", random_state=42, n_jobs=1)
@@ -58,7 +92,7 @@ def _candidates(problem: str, n_classes: int) -> dict:
             "Random Forest": RandomForestRegressor(n_estimators=100, max_depth=12, n_jobs=-1, random_state=42),
         }
         if XGBRegressor is None:
-            models["Gradient Boosting"] = GradientBoostingRegressor(n_estimators=150, random_state=42)
+            models["Gradient Boosting"] = HistGradientBoostingRegressor(random_state=42)
         else:
             models["XGBoost (gradient boosting)"] = XGBRegressor(n_estimators=300, max_depth=6, learning_rate=0.08,
                                              random_state=42, n_jobs=1)
@@ -69,8 +103,26 @@ def _r(x) -> float | None:
     return None if x is None or (isinstance(x, float) and np.isnan(x)) else round(float(x), 4)
 
 
+def _reference(X: pd.DataFrame, numeric: list[str], categorical: list[str]) -> dict:
+    """Training distribution per feature, kept for drift checks when the model scores new data."""
+    ref = {}
+    for c in numeric:
+        s = pd.to_numeric(X[c], errors="coerce").dropna()
+        edges = np.unique(np.quantile(s, np.linspace(0, 1, 11))) if len(s) else np.array([])
+        if len(edges) > 2:
+            cuts = edges[1:-1].tolist()
+            share = np.bincount(np.searchsorted(cuts, s, side="right"), minlength=len(cuts) + 1) / len(s)
+            ref[c] = {"cuts": cuts, "share": share.tolist()}
+    for c in categorical:
+        ref[c] = {"categories": {str(k): float(v) for k, v in X[c].dropna().astype(str).value_counts(normalize=True).items()}}
+    return ref
+
+
 def train_and_compare(df: pd.DataFrame, profile: dict, target: str,
-                      features: list[str] | None = None) -> dict:
+                      features: list[str] | None = None, thorough: bool = False,
+                      return_model: bool = False) -> dict:
+    """With return_model=True the result also has "_model": the best pipeline refitted on all
+    rows plus what is needed to score new data (see services/model_registry.py)."""
     t0 = time.perf_counter()
     df = sample(df.dropna(subset=[target]))
     numeric, categorical = usable_features(profile, exclude={target})
@@ -107,7 +159,10 @@ def train_and_compare(df: pd.DataFrame, profile: dict, target: str,
     X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42, stratify=stratify)
 
     results = []
-    for name, model in _candidates(problem, len(labels or [])).items():
+    candidates = _candidates(problem, len(labels or []))
+    if thorough:
+        candidates.update(_thorough(problem))
+    for name, model in candidates.items():
         scale = name.startswith(("Logistic", "Linear"))
         pipe = Pipeline([("prep", build_preprocessor(numeric, categorical, scale=scale)), ("model", model)])
         start = time.perf_counter()
@@ -156,9 +211,25 @@ def train_and_compare(df: pd.DataFrame, profile: dict, target: str,
         from sklearn.metrics import confusion_matrix
         confusion = confusion_matrix(y_te, best["_pipe"].predict(X_te)).tolist()
 
+    extra = {}
+    if return_model:
+        pipe = best["_pipe"]
+        cal = _calibrate(pipe, X_tr, y_tr, cv, bool(labels) and len(labels) == 2, problem)
+        held_out = {}
+        if "threshold" in cal:
+            tuned = pipe.predict_proba(X_te)[:, 1] >= cal["threshold"]
+            held_out = {"f1_at_threshold": _r(f1_score(y_te, tuned, zero_division=0)),
+                        "recall_at_threshold": _r(recall_score(y_te, tuned, zero_division=0))}
+        elif "interval_90" in cal:
+            held_out = {"interval_coverage": _r(float(np.mean(np.abs(y_te - pipe.predict(X_te)) <= cal["interval_90"])))}
+        extra = {"_model": {"pipeline": pipe.fit(X, y), "numeric": numeric, "categorical": categorical,
+                            "labels": labels, "problem": problem, "target": target, **cal,
+                            "reference": _reference(X, numeric, categorical)},
+                 "calibration": {k: _r(v) for k, v in cal.items()} | held_out}
     for r in results:
         r.pop("_pipe")
     return {
+        **extra,
         "task": problem, "target": target, "rows_used": len(df), "features": numeric + categorical,
         "classes": labels, "positive_class": labels[-1] if labels and len(labels) == 2 else None,
         "cv_metric": cv_label, "models": results, "best_model": best["model"], "selection_reason": reason,
