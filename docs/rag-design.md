@@ -44,4 +44,4 @@ retrieved chunks and up to two similar past examples. The model must return JSON
 
 ## Measured results
 See [evaluation.md](evaluation.md): on 32 labelled questions hybrid retrieval reaches the
-best recall@5 (0.885 vs 0.760 dense-only and 0.854 BM25-only).
+best recall@5 (0.870 vs 0.760 dense-only and 0.854 BM25-only).

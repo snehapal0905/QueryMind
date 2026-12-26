@@ -8,11 +8,20 @@ import re
 import uuid
 from functools import lru_cache
 
-from qdrant_client import QdrantClient, models
-
 from app.config import settings
 from app.rag.chunking import Chunk
 from app.rag.embeddings import DIM, get_embedder
+
+
+class _Lazy:
+    """qdrant_client takes seconds to import, so it is loaded on first use, not at start-up."""
+
+    def __getattr__(self, name):
+        from qdrant_client import models as real
+        return getattr(real, name)
+
+
+models = _Lazy()
 
 
 def _collection_name() -> str:
@@ -21,9 +30,21 @@ def _collection_name() -> str:
 
 
 @lru_cache(maxsize=1)
-def get_client() -> QdrantClient:
+def get_client():
+    from qdrant_client import QdrantClient
     url = os.getenv("QDRANT_URL")
-    client = QdrantClient(url=url) if url else QdrantClient(path=str(settings.vector_dir))
+    if url:
+        client = QdrantClient(url=url)
+    else:
+        try:
+            client = QdrantClient(path=str(settings.vector_dir))
+        except RuntimeError as exc:
+            # Local Qdrant allows one process per folder. When the web app is running and an MCP
+            # client starts QueryMind too, the second one uses memory; ingestion.ensure_indexed()
+            # rebuilds what it needs from the metadata database.
+            if "already accessed" not in str(exc):
+                raise
+            client = QdrantClient(":memory:")
     name = _collection_name()
     if not client.collection_exists(name):
         client.create_collection(name, vectors_config=models.VectorParams(size=DIM, distance=models.Distance.COSINE))
@@ -74,3 +95,7 @@ def dense_search(dataset_id: int, query: str, limit: int = 10) -> list[dict]:
 
 def delete_dataset(dataset_id: int) -> None:
     get_client().delete(_collection_name(), points_selector=models.FilterSelector(filter=_filter(dataset_id)))
+
+
+def has_dataset(dataset_id: int) -> bool:
+    return get_client().count(_collection_name(), count_filter=_filter(dataset_id)).count > 0

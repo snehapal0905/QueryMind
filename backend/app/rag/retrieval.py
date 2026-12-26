@@ -67,3 +67,17 @@ def build_context(dataset_id: int, query: str, k: int = 8) -> dict:
         "metrics": [{"name": h["metric"], "sql": h["sql"]} for h in hits if h["content_type"] == "metric"],
         "examples": [{"question": e["question"], "sql": e["sql"]} for e in examples],
     }
+
+
+def rerank(query: str, docs: list[dict]) -> list[dict]:
+    """Fuse dense and BM25 ranks computed over one shared candidate list."""
+    if not docs:
+        return []
+    from app.rag.embeddings import get_embedder
+    vecs = get_embedder().encode([query] + [d["text"] for d in docs])
+    dense = sorted(zip(docs, vecs[1:] @ vecs[0]), key=lambda x: -x[1])
+    q = set(_expand(query))
+    lexical = [(d, len(q & set(tokenize(d["text"])))) for d in docs]
+    lexical = sorted([x for x in lexical if x[1]], key=lambda x: -x[1])
+    fused = rrf([d for d, _ in dense], [d for d, _ in lexical])
+    return [{**d, "score": round(d["rrf"], 4)} for d in fused]
