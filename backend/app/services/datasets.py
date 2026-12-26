@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database.models import Dataset, DatasetColumn, Project
 from app.rag import ingestion, vector_store
-from app.services import data_engine
+from app.services import accounts, data_engine
 from app.services.profiling import profile_dataframe
 
 
@@ -30,15 +30,18 @@ def get_or_create_default_project(db: Session) -> Project:
 def validate_upload(file_name: str, size_bytes: int) -> None:
     ext = Path(file_name).suffix.lower()
     if ext not in data_engine.ALLOWED_EXTENSIONS:
-        raise DatasetError(f"Unsupported file type '{ext}'. Use CSV, Excel or Parquet.")
+        raise DatasetError(f"Unsupported file type '{ext}'. Use CSV, TSV, JSON, Excel or Parquet.")
     if size_bytes > settings.max_upload_mb * 1024 * 1024:
         raise DatasetError(f"File is larger than {settings.max_upload_mb} MB.")
     if size_bytes == 0:
         raise DatasetError("File is empty.")
 
 
-def ingest_file(db: Session, src_path: Path, file_name: str, project_id: int | None = None) -> Dataset:
+def ingest_file(db: Session, src_path: Path, file_name: str, project_id: int | None = None,
+                index: bool = True) -> Dataset:
+    """index=False skips the search index; it is then built the first time something searches it."""
     validate_upload(file_name, src_path.stat().st_size)
+    accounts.check_upload(db, src_path.stat().st_size)
     project = db.get(Project, project_id) if project_id else get_or_create_default_project(db)
     if project is None:
         raise DatasetError("Project not found.")
@@ -67,7 +70,8 @@ def ingest_file(db: Session, src_path: Path, file_name: str, project_id: int | N
         db.add(DatasetColumn(dataset_id=dataset.id, column_name=col["name"], data_type=col["dtype"],
                              semantic_type=col["semantic_type"], description=col["description"]))
     db.commit()
-    ingestion.index_dataset(dataset)  # schema-aware RAG knowledge base
+    if index:
+        ingestion.index_dataset(dataset)  # schema-aware RAG knowledge base
     return dataset
 
 
@@ -81,11 +85,15 @@ def dataset_summary(ds: Dataset) -> dict:
         "columns": ds.columns,
         "created_at": ds.created_at.isoformat() if ds.created_at else None,
         "missing_cells_pct": (ds.profile or {}).get("missing_cells_pct"),
+        "columns_info": [{k: c.get(k) for k in ("name", "semantic_type", "unique")} for c in (ds.profile or {}).get("column_profiles", [])[:60]],
     }
 
 
-def delete_dataset(db: Session, ds: Dataset) -> None:
-    Path(ds.file_path).unlink(missing_ok=True)
-    vector_store.delete_dataset(ds.id)
+def delete_dataset(db: Session, ds: Dataset, indexed: bool = True) -> None:
+    parquet = Path(ds.file_path)
+    parquet.unlink(missing_ok=True)
+    (parquet.parent / f"{ds.id}_{Path(ds.file_name).name}").unlink(missing_ok=True)  # the original upload
+    if indexed:  # loading the vector store takes seconds, so skip it when nothing was stored there
+        vector_store.delete_dataset(ds.id)  # ids can be reused, so old knowledge must not stay behind
     db.delete(ds)
     db.commit()

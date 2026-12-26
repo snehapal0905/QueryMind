@@ -7,12 +7,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_dataset
+from app.config import BACKEND_DIR, IS_CHECKOUT, PACKAGE_DATA
 from app.database import get_db
 from app.database.models import Dataset
 from app.services import datasets as svc
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
-SAMPLE_DIR = Path(__file__).resolve().parents[4] / "datasets" / "sample_data"
+SAMPLE_DIR = BACKEND_DIR.parent / "datasets" / "sample_data" if IS_CHECKOUT else PACKAGE_DATA / "samples"
 
 
 @router.get("")
