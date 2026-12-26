@@ -87,7 +87,7 @@ export function DataTable({ columns, rows, max = 50 }) {
 
 export function Tabs({ tabs, value, onChange }) {
   return (
-    <div className="mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1">
+    <div className="mb-4 inline-flex max-w-full flex-wrap rounded-xl border border-slate-200 bg-white p-1">
       {tabs.map((t) => (
         <button key={t.id} onClick={() => onChange(t.id)}
           className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${value === t.id ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>

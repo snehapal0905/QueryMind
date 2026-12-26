@@ -14,7 +14,8 @@ const compact = (v) =>
     : v
 const full = (v) => (typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 4 }) : v)
 
-function Frame({ title, children, height = 260 }) {
+function Frame({ title, children, height = 260, bare }) {
+  if (bare) return <div style={{ height }}><ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer></div>
   return (
     <div className="card p-4">
       {title && <div className="mb-3 text-sm font-semibold text-slate-700">{title}</div>}
@@ -25,41 +26,56 @@ function Frame({ title, children, height = 260 }) {
   )
 }
 
-export function SimpleBar({ title, data, xLabel, yLabel, horizontal = false, height }) {
+// Axis steps people can read (0, 10%, 20% ...). The library's own steps give 9.5%, 19% ...
+function steps(data) {
+  const ys = data.map((d) => d.y).filter((v) => typeof v === 'number')
+  const top = Math.max(0, ...ys), low = Math.min(0, ...ys), span = top - low
+  if (!span) return {}
+  const raw = span / 4, unit = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * unit).find((s) => s >= raw * 0.999)
+  const ticks = []
+  for (let i = Math.floor(low / step + 1e-9); i <= Math.ceil(top / step - 1e-9); i++) ticks.push(+(i * step).toPrecision(12))
+  return { ticks, domain: [ticks[0], ticks[ticks.length - 1]] }
+}
+
+const pct = (v) => (typeof v === 'number' ? `${+(v * 100).toFixed(1)}%` : v)
+
+export function SimpleBar({ title, data, xLabel, yLabel, horizontal = false, height, percent, bare }) {
+  const tick = percent ? pct : compact, value = percent ? pct : full
   if (horizontal) {
     return (
-      <Frame title={title} height={height ?? Math.max(180, data.length * 30)}>
+      <Frame title={title} bare={bare} height={height ?? Math.max(180, data.length * 30)}>
         <BarChart data={data} layout="vertical" margin={{ left: 20, right: 24 }}>
           <CartesianGrid stroke="#f1f5f9" horizontal={false} />
-          <XAxis type="number" {...AXIS} tickFormatter={compact} />
+          <XAxis type="number" {...AXIS} {...steps(data)} tickFormatter={tick} />
           <YAxis type="category" dataKey="x" {...AXIS} width={130} />
-          <Tooltip formatter={(v) => [full(v), yLabel || xLabel]} cursor={{ fill: '#f8fafc' }} />
+          <Tooltip formatter={(v) => [value(v), yLabel || xLabel]} cursor={{ fill: '#f8fafc' }} />
           <Bar dataKey="y" fill={SERIES[0]} radius={[0, 4, 4, 0]} maxBarSize={22} />
         </BarChart>
       </Frame>
     )
   }
   return (
-    <Frame title={title} height={height}>
+    <Frame title={title} bare={bare} height={height}>
       <BarChart data={data} margin={{ left: 4, right: 8 }} barCategoryGap="20%">
         {GRID}
         <XAxis dataKey="x" {...AXIS} interval={data.length > 12 ? 'preserveStartEnd' : 0} />
-        <YAxis {...AXIS} tickFormatter={compact} width={56} />
-        <Tooltip formatter={(v) => [full(v), yLabel]} labelFormatter={(l) => `${xLabel}: ${l}`} cursor={{ fill: '#f8fafc' }} />
+        <YAxis {...AXIS} {...steps(data)} tickFormatter={tick} width={56} />
+        <Tooltip formatter={(v) => [value(v), yLabel]} labelFormatter={(l) => `${xLabel}: ${l}`} cursor={{ fill: '#f8fafc' }} />
         <Bar dataKey="y" fill={SERIES[0]} radius={[4, 4, 0, 0]} maxBarSize={48} />
       </BarChart>
     </Frame>
   )
 }
 
-export function SimpleLine({ title, data, yLabel }) {
+export function SimpleLine({ title, data, yLabel, percent, bare }) {
   return (
-    <Frame title={title}>
+    <Frame title={title} bare={bare}>
       <ComposedChart data={data} margin={{ left: 4, right: 8 }}>
         {GRID}
         <XAxis dataKey="x" {...AXIS} minTickGap={24} />
-        <YAxis {...AXIS} tickFormatter={compact} width={56} />
-        <Tooltip formatter={(v) => [full(v), yLabel]} />
+        <YAxis {...AXIS} {...steps(data)} tickFormatter={percent ? pct : compact} width={56} />
+        <Tooltip formatter={(v) => [percent ? pct(v) : full(v), yLabel]} />
         <Line dataKey="y" stroke={SERIES[0]} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
       </ComposedChart>
     </Frame>
@@ -109,13 +125,16 @@ export function ClusterScatter({ title, data }) {
 }
 
 // Renders an agent chart spec ({type, title, data, x_label, y_label}).
-export function ChartFromSpec({ spec }) {
+export function ChartFromSpec({ spec, bare }) {
   if (!spec?.data?.length) return null
+  // A rate stored as a share (0.36) is shown as a percentage.
+  const share = /(^|[_ ])(rate|share|percentage)$/i.test(spec.y_label || '') && spec.data.every((d) => d.y == null || Math.abs(d.y) <= 1)
+  const extra = { percent: spec.percent ?? share, bare }
   switch (spec.type) {
-    case 'line': return <SimpleLine title={spec.title} data={spec.data} yLabel={spec.y_label} />
+    case 'line': return <SimpleLine {...extra} title={spec.title} data={spec.data} yLabel={spec.y_label} />
     case 'forecast': return <ForecastChart title={spec.title} data={spec.data} yLabel={spec.y_label} />
     case 'scatter': return <ClusterScatter title={spec.title} data={spec.data} />
-    case 'hbar': return <SimpleBar title={spec.title} data={spec.data} xLabel={spec.x_label} yLabel={spec.y_label} horizontal />
-    default: return <SimpleBar title={spec.title} data={spec.data} xLabel={spec.x_label} yLabel={spec.y_label} />
+    case 'hbar': return <SimpleBar {...extra} title={spec.title} data={spec.data} xLabel={spec.x_label} yLabel={spec.y_label} horizontal />
+    default: return <SimpleBar {...extra} title={spec.title} data={spec.data} xLabel={spec.x_label} yLabel={spec.y_label} />
   }
 }

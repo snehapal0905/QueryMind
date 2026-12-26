@@ -28,6 +28,11 @@ export default function AnswerCard({ result }) {
           <Lightbulb size={14} />Answer · written by {ins.writer}
         </div>
         <p className="text-[15px] leading-relaxed">{ins.summary}</p>
+        {ins.notes?.map((n) => (
+          <p key={n} className="mt-2 flex items-start gap-2 rounded-lg bg-white/15 px-3 py-2 text-sm">
+            <TriangleAlert size={15} className="mt-0.5 shrink-0" />{n}
+          </p>
+        ))}
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           <span className="badge bg-white/15 text-white">
             {grounded ? <ShieldCheck size={13} className="mr-1" /> : <ShieldAlert size={13} className="mr-1" />}
