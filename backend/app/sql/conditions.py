@@ -8,7 +8,7 @@ not usable becomes a note that is shown next to the answer, never silently dropp
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timedelta
 
 _OPS = [(r"at least|no less than|>=", ">="), (r"at most|no more than|up to|<=", "<="),
         (r"over|above|more than|greater than|higher than|exceed(?:s|ing)?|>", ">"),
@@ -25,6 +25,37 @@ _MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
 _PERIOD = re.compile(r"\b(?:(since|after|before|until)\s+)?(?:(q[1-4]|(?:" + "|".join(_MONTHS) + r")[a-z]*)\s+(?:of\s+)?)?"
                      r"((?:19|20)\d\d)\b(?!-)")
 _RELATIVE = re.compile(r"\b(?:last|past|previous)\s+(?:(\d+)\s+)?(day|week|month|quarter|year)(s?)\b")
+
+
+_MONTH = "(" + "|".join(_MONTHS) + r")[a-z]*"
+_D = r"(\d{1,2})(?:st|nd|rd|th)?"
+_YEAR = r"((?:19|20)\d\d)"
+ISO = re.compile(r"\b(?:(since|after|before|until|till|on)\s+)?((?:19|20)\d\d-\d\d-\d\d)\b")
+DAY_ONLY = re.compile(rf"\b(?:{_D}\s+(?:of\s+)?{_MONTH}|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+{_D})\b(?!\s*%)", re.I)
+
+
+def iso_dates(text: str, years: set[int] = frozenset()) -> str:
+    """"5th of march, 2024", "March 5 2024" and "05/03/2024" (day first) become 2024-03-05. With data from one year, the year may be left out."""
+    def iso(year, month, day, said):
+        month = month if isinstance(month, int) else _MONTHS.index(month[:3].lower()) + 1
+        try:
+            return date(int(year), month, int(day)).isoformat()
+        except ValueError:
+            return said  # 31 february
+    if not re.search(r"\d", text):
+        return text
+    out = re.sub(rf"\b{_D}(\s*-\s*|\s+(?:and|to|till|until)\s+){_D}\s+(?:of\s+)?({_MONTH}),?\s+{_YEAR}\b",  # "5 to 12 march 2024"
+                 lambda m: f"{m[1]} {m[4]} {m[6]} {'to' if '-' in m[2] else m[2].strip()} {m[3]} {m[4]} {m[6]}", text, flags=re.I)
+    out = re.sub(rf"\b{_D}\s+(?:of\s+)?({_MONTH})(\s+(?:and|to|till|until)\s+{_D}\s+(?:of\s+)?{_MONTH},?\s+{_YEAR}\b)", lambda m: f"{m[1]} {m[2]} {m[7]}{m[4]}", out, flags=re.I)
+    if len(years) == 1:
+        out = re.sub(rf"\b(?:on|since|after|before|until|between|from|and|to)\s+{DAY_ONLY.pattern}(?!,?\s+(?:19|20)\d\d)", lambda m: f"{m[0]} {next(iter(years))}", out, flags=re.I)
+    out = re.sub(rf"\b{_D}\s+(?:of\s+)?{_MONTH},?\s+{_YEAR}\b", lambda m: iso(m[3], m[2], m[1], m[0]), out, flags=re.I)
+    out = re.sub(rf"\b{_MONTH}\s+{_D},?\s+{_YEAR}\b", lambda m: iso(m[3], m[1], m[2], m[0]), out, flags=re.I)
+
+    def slashed(m):
+        a, b = int(m[1]), int(m[2])
+        return iso(m[3], a, b, m[0]) if b > 12 else iso(m[3], b, a, m[0])
+    return re.sub(rf"\b(\d{{1,2}})[/.-](\d{{1,2}})[/.-]{_YEAR}\b", slashed, out)
 
 
 def blank(q: str, start: int, end: int) -> str:
@@ -128,6 +159,13 @@ def _period_bounds(part: str | None, year: int) -> tuple[date, date]:
     return date(year, first, 1), date(year + (last > 12), (last - 1) % 12 + 1, 1)
 
 
+def _real(day: str) -> bool:
+    try:
+        return bool(date.fromisoformat(day))
+    except ValueError:
+        return False
+
+
 def date_conditions(q: str, table: str, dates: list[str]) -> tuple[str, list[str], bool, list[str]]:
     """-> (question left to parse, WHERE conditions, whether two or more periods are to be compared, notes)."""
     periods = list(_PERIOD.finditer(q))
@@ -136,6 +174,25 @@ def date_conditions(q: str, table: str, dates: list[str]) -> tuple[str, list[str
         named = [m.group(0).strip() for m in periods] + ([relative.group(0)] if relative else [])
         return q, [], False, [f"\"{n}\" was not applied: this dataset has no date column." for n in named]
     col, where, plain = dates[0], [], []
+    single = list(ISO.finditer(q))
+    if single:
+        found = [(m[1], date.fromisoformat(m[2])) for m in single if _real(m[2])]
+        joined = len(found) == 2 and len(single) == 2 and (re.search(r"\b(?:between|from)\s+$", q[:single[0].start()]) or re.fullmatch(r"\s*(?:to|till|until|through|-)\s*", q[single[0].end():single[1].start()])
+                                                           or single[1][1] in {"until", "till"} and not q[single[0].end():single[1].start()].strip())
+        one = timedelta(1)
+        if joined:
+            a, b = sorted(d for _, d in found)
+            where.append(f"({col} >= DATE '{a}' AND {col} < DATE '{b + one}')")
+        else:
+            edge = {"since": ">= DATE '{0}'", "after": ">= DATE '{1}'", "before": "< DATE '{0}'", "until": "< DATE '{1}'", "till": "< DATE '{1}'"}
+            where += [f"{col} {edge[w].format(d, d + one)}" for w, d in found if w in edge]
+            on = [f"({col} >= DATE '{d}' AND {col} < DATE '{d + one}')" for d in sorted({d for w, d in found if w not in edge})]
+            where += [on[0] if len(on) == 1 else f"({' OR '.join(on)})"] if on else []
+        for m in single:
+            q = blank(q, *m.span())
+        if not joined and sum(w not in {"since", "after", "before", "until", "till"} for w, _ in found) > 1:
+            return q, where, True, []
+        periods = list(_PERIOD.finditer(q))
     # "from march 2024 to may 2024", "between 2022 and 2024", "jan 2024 to mar 2024"; not "orders from West in 2023 and 2024"
     is_range = len(periods) > 1 and bool(re.search(r"\b(?:between|from)\s+(?:the\s+)?$", q[:periods[0].start()])
                                          or re.fullmatch(r"\s*(?:to|till|until|through|-)\s*", q[periods[0].end():periods[1].start()]))

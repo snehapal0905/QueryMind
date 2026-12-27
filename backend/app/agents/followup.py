@@ -15,7 +15,8 @@ _LEAD = re.compile(r"^(?:ok(?:ay)?|and|now|but|also|then|so|aur|ab|sirf|only|jus
 _OWN = re.compile(r"^(?:how (?:many|much|long|do|does|to)|which|who|whose|what (?:is|are|was|were|does|do|drives?|percent\w*|share)|why (?:did|is|are|do|does)|"
                   r"is|are|do|does|did|can|could|compare|predict|forecast|train|make|create|clean|export|check|list|find)\b", re.I)
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
-_TIME = re.compile(rf"\b(?:(?:in|for|during|since|after|before|until|from|between)\s+)?(?:(?:q[1-4]|{_MONTH})\s+(?:of\s+)?)?(?:19|20)\d\d\b"
+_TIME = re.compile(rf"\b(?:(?:on|for|since|after|before|until|from)\s+)?(?:\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH},?\s+(?:19|20)\d\d|(?:19|20)\d\d-\d\d-\d\d)\b|"
+                   rf"\b(?:(?:in|for|during|since|after|before|until|from|between)\s+)?(?:(?:q[1-4]|{_MONTH})\s+(?:of\s+)?)?(?:19|20)\d\d\b"
                    rf"(?:\s+(?:and|to)\s+(?:(?:q[1-4]|{_MONTH})\s+)?(?:19|20)\d\d\b)?"
                    r"|\b(?:in\s+|over\s+|for\s+)?(?:the\s+)?(?:last|past|previous)\s+(?:\d+\s+)?(?:days?|weeks?|months?|quarters?|years?)\b", re.I)
 _TOP = re.compile(r"\b(?:the\s+)?(top|bottom)\s+(\d+|three|five|ten)\b", re.I)

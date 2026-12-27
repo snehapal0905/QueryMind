@@ -19,7 +19,7 @@ from sqlglot import exp
 from app.llm import client as llm
 from app.rag.chunking import column_roles, infer_metrics
 from app.rag.embeddings import tokenize
-from app.sql.conditions import _PERIOD, date_conditions, flag_condition, numeric_conditions, value_conditions
+from app.sql.conditions import ISO, _PERIOD, date_conditions, flag_condition, numeric_conditions, value_conditions
 from app.sql.conditions import stem as _stem
 from app.sql import special
 from app.sql.compare import WEEKEND_OR_NOT, absent_sql, part_of_period, side_by_side_sql, top_share_sql
@@ -446,6 +446,8 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         grain = None if not re.search(r"\bby\b", q) else grain
     if split_by:
         grain = grain if re.search(r"\b(?:by|per|each|every)\s+(?:day|week|month|quarter|year)\b|\b(?:daily|weekly|monthly|yearly)\b", q) else None
+    if many_periods and not grain and not versus and ISO.search(asked):
+        grain = "day"  # "on 5 march 2024 and 7 march 2024"
     if many_periods and not grain and not versus:
         parts = [m[2] for m in _PERIOD.finditer(asked)]  # "compare 2023 and 2024", "q1 2024 vs q2 2024", "march and april 2024"
         grain = "year" if None in parts else "quarter" if parts and all(re.fullmatch(r"q[1-4]", p) for p in parts) else "month"

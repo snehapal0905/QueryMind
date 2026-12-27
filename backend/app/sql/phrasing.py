@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+from app.sql.conditions import iso_dates
 # Words the parser acts on. Spelling is corrected towards these and the dataset's own words.
 PARSER_WORDS = set("""
 which what how many much highest lowest most least best worst top bottom average total count number percentage percent share
@@ -152,7 +153,8 @@ def adapt(text: str, profile: dict) -> str:
     """Rewrite everyday words as this dataset's own words. Text without such words comes back unchanged."""
     cols = profile["column_profiles"]
     values, names = _value_words(profile), _column_words(profile)
-    out = text.replace("\u2019", "'")
+    when = next((c for c in cols if c["semantic_type"] == "datetime" and c.get("min") and c.get("max")), None)
+    out = iso_dates(text.replace("\u2019", "'"), set(range(int(str(when["min"])[:4]), int(str(when["max"])[:4]) + 1)) if when else set())
     # "mode of payment" is the payment method, or whatever this data calls it
     for c in profile["column_profiles"]:
         if m := re.fullmatch(r"(payment|transport|travel|delivery|shipping|shipment)(?:_(?:mode|method|type))?", c["name"].lower()):

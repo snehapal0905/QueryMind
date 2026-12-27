@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from app.sql.conditions import _COMPARE, _OPS, _PERIOD, _period_bounds, blank
+from app.sql.conditions import DAY_ONLY, ISO, _COMPARE, _OPS, _PERIOD, _period_bounds, blank
 
 _SUPERLATIVE = r"highest|lowest|best|worst|most|least|biggest|largest|smallest|cheapest|fewest|longest|shortest"
 _PLACES = {"second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
@@ -168,6 +168,7 @@ def outside(q: str, date_col: dict | None) -> str:
     first, last = str(date_col["min"])[:10], str(date_col["max"])[:10]
     missing = [m[0].strip() for m in _PERIOD.finditer(q) if not m[1]
                and (str(_period_bounds(m[2], int(m[3]))[0]) > last or str(_period_bounds(m[2], int(m[3]))[1]) <= first)]
+    missing += [m[2] for m in ISO.finditer(q) if m[1] not in {"since", "after", "before", "until", "till"} and not first <= m[2] <= last]
     return f"This data covers {first} to {last}, so it has nothing for {' or '.join(missing)}." if missing else ""
 
 
@@ -195,6 +196,8 @@ def doubts(q: str, sql: str, vocab: set[str]) -> list[str]:
     for m in re.finditer(r"\b(new|repeat|returning|loyal|first[- ]time) (?:customers?|buyers?|clients?|users?|orders?)\b", q):
         if m[1] not in vocab:
             out.append(f"This data does not say which ones are \"{m[1]}\", so the answer covers all of them.")
+    if m := DAY_ONLY.search(q):
+        out.append(f"\"{m[0]}\" was not applied as a single day. Give a real date with its year, such as 5 march 2024.")
     if (m := re.search(r"\b(\w+ (?:days?|weeks?|months?|years?) ago|today|yesterday|tomorrow)\b", q)) and "INTERVAL" not in sql:
         out.append(f"\"{m[1]}\" was not applied.")
     return out
