@@ -30,7 +30,7 @@ def charts_from_ml(ml: dict) -> list[dict]:
         f = ml["forecasting"]
         data = [{"x": h["period"], "actual": h["value"]} for h in f["history"]]
         data += [{"x": p["period"], "forecast": p["value"], "lower": p["lower"], "upper": p["upper"]} for p in f["forecast"]]
-        charts.append({"type": "forecast", "title": f"{f['measure'].title()} forecast ({f['best_model']})",
+        charts.append({"type": "forecast", "title": f"{f['measure_text'][:1].upper()}{f['measure_text'][1:]} forecast ({f['best_model']})",
                        "x_label": f["grain"], "y_label": f["measure"], "data": data})
     if "prediction" in ml:
         p = ml["prediction"]

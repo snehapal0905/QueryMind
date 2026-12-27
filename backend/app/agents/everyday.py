@@ -108,6 +108,13 @@ _TREE = re.compile(r"\bdecision trees?\b|\btree\b.*\b(?:for|predict)\b")
 
 def model_quality(db, q: str, ds: Dataset) -> str | None:
     """How good the last model on this data is, against the simplest guess."""
+    if re.search(r"\b(?:how (?:good|accurate|reliable|sure)|accura\w+|trust|rely)\b.*\bforecast", q):
+        last = db.scalars(select(MlExperiment).where(MlExperiment.dataset_id == ds.id, MlExperiment.task == "forecasting").order_by(MlExperiment.id.desc()).limit(1)).first()
+        if last is None or "tests" not in last.details:
+            return f"I have not made a forecast from **{ds.file_name}** yet. Say for example \"forecast revenue for the next 3 months\"."
+        d = last.details
+        return (f"The last forecast was for **{last.target}**. {d['selection_reason']}\n\nEach test went back in time, forecast {d['tested_ahead']} {d['grain']}s "
+                "with only what was known then, and compared that with what happened. Further ahead the error is larger, and no test covers a change that never happened before.")
     if not re.search(r"\b(?:how (?:good|accurate|reliable|well|trustworthy)|accura\w+|trust|performance|score|which|why|best|baseline)\b.*\b(?:models?|predictions?|classifier)\b", q) \
             or re.search(task_detection.MODEL, q) or any(re.search(r"model|predict", c["name"], re.I) for c in catalog.columns(ds)):
         return None

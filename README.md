@@ -28,6 +28,9 @@ It runs on your computer, **with no API key**. Use it in four ways, all sharing 
 Models come with a check for inputs that give the answer away: if a score is too good to be true, it says which column to doubt and what
 the score is without it. Ask "build a decision tree" for rules you can read, or "how accurate is the model" for the score in plain words.
 
+Forecasts take filters and groups ("forecast revenue for the North region", "orders next week by region"). Each method is first tested on
+earlier points in time, and the answer says how far off it usually is. What cannot be read from the question is refused, not guessed.
+
 Files are read as people keep them: title rows above the header, "₹1,20,000", "85%", day-first dates, a total row at the end. Every sheet of an Excel workbook becomes its own dataset.
 Every change made while reading is listed on the dataset's page, and the original file is kept.
 

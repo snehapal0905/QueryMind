@@ -21,6 +21,7 @@ class AgentState(TypedDict, total=False):
     sql: dict[str, Any]           # {"attempts": [...], "final": {...} | None}
     sql_retries: int
     ml_results: dict[str, Any]
+    ml_errors: list[str]
     insights: dict[str, Any]
     review: dict[str, Any]
     charts: list[dict]

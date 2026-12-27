@@ -33,9 +33,9 @@ def make_ml_agent(ctx: RunContext):
                 results[task] = res
                 steps += step("ML Agent", msg, t1, detail={"task": task})
             except (ValueError, KeyError) as exc:
-                notes.append(f"{task}: {exc}")
+                notes.append(str(exc))
                 steps += step("ML Agent", f"{task} skipped: {exc}", t1, status="failed")
         if not steps:
             steps = step("ML Agent", "No ML task requested", t0, status="skipped")
-        return {"ml_results": results, "trace": steps}
+        return {"ml_results": results, "ml_errors": notes, "trace": steps}
     return ml_agent

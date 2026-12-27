@@ -42,6 +42,8 @@ def rule_plan(question: str, profile: dict) -> dict:
         tasks = ["sql"] + [t for t in tasks if t != "sql"]
     if "forecasting" in tasks and not has_date:
         tasks.remove("forecasting")
+    if "forecasting" in tasks and not re.search(OVERVIEW, q) and re.search(r"forecast|predict|project(?:ion|ed)|\bwill\b|next (?:\w+ )?(?:day|week|month|quarter|year)", q):
+        tasks = ["forecasting"]  # its filters and groups are read there; an extra query would only repeat the past
     target = pick_target(question, profile) if "prediction" in tasks else None
     if "prediction" in tasks and target is None:
         tasks.remove("prediction")

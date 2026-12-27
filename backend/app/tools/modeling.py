@@ -112,14 +112,15 @@ def predict_one(ctx: ToolContext, model_id: int,
 
 @tool(core=True)
 def forecast(ctx: ToolContext, dataset: DatasetRef,
-             measure: Annotated[Literal["revenue", "units", "orders"], Field(description="What to forecast")] = "revenue",
+             measure: Annotated[str, Field(description='What to forecast in words, with filters or one group: "revenue", "average order value", "orders for the North region", "revenue by region"')] = "revenue",
              periods: Annotated[int, Field(ge=1, le=30)] = 3,
              grain: Literal["day", "week", "month", "quarter"] = "month") -> dict:
-    """Forecast a measure over time. Compares several methods on held-out recent periods and returns the best one's forecast with a range."""
+    """Forecast a measure over time. Tests several methods on earlier points in time and returns the best one's forecast with a range and its usual error."""
     _, ds, _ = frame(ctx, dataset)
-    res = ml_service.run_forecast(ctx.db, ds, f"forecast {measure} for the next {periods} {grain}s")
+    res = ml_service.run_forecast(ctx.db, ds, f"forecast {measure} by {grain}", periods)
     ctx.charts += charts_from_ml({"forecasting": res})
-    return {"measure": res["measure"], "best_model": res["best_model"], "why": res["selection_reason"],
+    return {"measure": res["measure_text"], "best_model": res["best_model"], "why": res["selection_reason"], "usual_error_pct": res["error_pct"],
+            **({"groups": res["groups"]} if res["groups"] else {}), **({"notes": res["notes"]} if res["notes"] else {}),
             "forecast": res["forecast"], "recent_history": res["history"][-6:]}
 
 

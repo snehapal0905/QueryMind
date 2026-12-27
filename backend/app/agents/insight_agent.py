@@ -14,6 +14,7 @@ from app.agents.charts import chart_from_sql, charts_from_ml
 from app.agents.context import RunContext
 from app.agents.state import AgentState, step
 from app.llm import client as llm
+from app.sql.series import period_name
 
 
 GRAINS = {"day", "week", "month", "quarter", "year"}
@@ -162,14 +163,24 @@ def ml_findings(ml: dict) -> tuple[list[dict], list[str], list[str]]:
         recs.append("Tailor offers to each segment's defining traits.")
     if "forecasting" in ml:
         f = ml["forecasting"]
-        nxt = f["forecast"][0]
-        findings.append({"finding": f"Forecast {f['measure']} for {nxt['period']}: {fmt(nxt['value'])} "
-                                    f"(range {fmt(nxt['lower'])} – {fmt(nxt['upper'])})."
-                                    + "".join(f" {x['period']}: {fmt(x['value'])}." for x in f["forecast"][1:6]),
-                         "evidence": f["selection_reason"], "source": "ml"})
-        last = f["history"][-1]["value"]
-        change = (nxt["value"] - last) / last * 100 if last else 0
-        recs.append(f"Plan inventory and staffing for a {change:+.1f}% change versus the last full {f['grain']}.")
+        at = f["asked"]  # "in March" is answered with March, not with the month after the data ends
+        nxt, rest = f["forecast"][at], [] if at else f["forecast"][1:]
+        name = lambda x: period_name(x["period"], f["grain"])  # noqa: E731
+        text = f"Forecast for {f['measure_text']} in {name(nxt)}: {fmt(nxt['value'])} (likely range {fmt(nxt['lower'])} to {fmt(nxt['upper'])})."
+        last = f["history"][-1]
+        if last["value"] and f["additive"]:
+            move = (nxt["value"] - last["value"]) / abs(last["value"]) * 100
+            text += f" That is {abs(move):.1f}% {'above' if move > 0 else 'below'} {name(last)} ({fmt(last['value'])})." if abs(move) >= 0.05 else f" That is the same as {name(last)}."
+        text += "".join(f" {name(x)[:1].upper()}{name(x)[1:]}: {fmt(x['value'])}." for x in rest[:11])
+        if rest and f["summable"]:
+            text += f" Together, {len(rest) + 1} {f['grain']}s: {fmt(sum(x['value'] for x in f['forecast']))}."
+        findings.append({"finding": text, "evidence": f["selection_reason"], "source": "ml"})
+        if f["groups"]:
+            findings.append({"finding": f"By {(f['group'] or 'group').replace('_', ' ')}, for {name(nxt)}: " + ", ".join(f"{g['name']} {fmt(g['forecast'][at]['value'])}" for g in f["groups"]) + ".",
+                             "evidence": "one forecast per group", "source": "ml"})
+        findings.append({"finding": " ".join([f["selection_reason"], *f["notes"]]), "evidence": f"{f['tests']} earlier points in time, {f['tested_ahead']} {f['grain']}s ahead", "source": "ml"})
+        if last["value"] and f["additive"]:
+            recs.append(f"Plan for a {move:+.1f}% change versus the last full {f['grain']}.")
         limits.append(f"Forecast trained on {len(f['history'])} {f['grain']}s; accuracy drops further ahead.")
     return findings, recs, limits
 
@@ -199,6 +210,8 @@ def make_insight_agent(ctx: RunContext):
         last = final or ((state.get("sql") or {}).get("attempts") or [{}])[-1]
         if not findings and not final and any(e.startswith(("Query returned no rows", "Query returned only NULL")) for e in last.get("errors") or []):
             summary_template = "No rows in your data match this question."
+        if not findings and state.get("ml_errors"):
+            summary_template = " ".join(state["ml_errors"])
         summary, writer = summary_template, "template"
         if findings and llm.is_available():
             try:

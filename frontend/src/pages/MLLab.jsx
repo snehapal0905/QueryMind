@@ -153,9 +153,14 @@ function Forecast({ dataset }) {
       {r && (
         <>
           <Reason text={r.selection_reason} />
-          <ForecastChart title={`${r.measure} by ${r.grain}`} yLabel={r.measure}
+          <ForecastChart title={`${r.measure_text} by ${r.grain}`} yLabel={r.measure}
             data={[...r.history.map((p) => ({ x: p.period, actual: p.value })), ...r.forecast.map((p) => ({ x: p.period, forecast: p.value, lower: p.lower, upper: p.upper }))]} />
-          <div className="card p-4"><div className="mb-2 text-sm font-semibold">Holdout comparison (last {r.horizon} {r.grain}s)</div>
+          {r.notes.length > 0 && <ul className="list-disc space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 pl-8 text-sm text-amber-900">{r.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+          {r.groups.length > 0 && (
+            <div className="card p-4"><div className="mb-2 text-sm font-semibold">Forecast by {r.group}</div>
+              <DataTable columns={[r.group, ...r.forecast.map((p) => p.period), 'usual error']} rows={r.groups.map((g) => [g.name, ...g.forecast.map((p) => p.value), `${g.error_pct}%`])} /></div>
+          )}
+          <div className="card p-4"><div className="mb-2 text-sm font-semibold">Average error in {r.tests} tests on the past, {r.tested_ahead} {r.grain}s ahead</div>
             <DataTable columns={['model', 'MAE', 'RMSE']} rows={r.models.map((m) => [m.model + (m.model === r.best_model ? ' ★' : ''), m.mae, m.rmse])} /></div>
         </>
       )}

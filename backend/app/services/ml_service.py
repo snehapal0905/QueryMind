@@ -1,11 +1,12 @@
 """Glue between datasets and ML workflows: load data, run, record the experiment."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 from sqlalchemy.orm import Session
 
 from app.database.models import Dataset, MlExperiment
-from app.ml import task_detection
 
 # scikit-learn and statsmodels take seconds to import, so each workflow loads its own when it runs.
 
@@ -52,13 +53,8 @@ def run_clustering(db, ds: Dataset, features: list[str] | None = None, k: int | 
 
 def run_forecast(db, ds: Dataset, question: str = "forecast revenue", horizon: int | None = None) -> dict:
     from app.ml import forecasting
-    spec = task_detection.forecast_spec(question, ds.table_name, ds.profile)
-    if spec is None:
-        raise ValueError("Forecasting needs a date column.")
-    if horizon:
-        spec["horizon"] = horizon
-    res = forecasting.forecast(_df(ds), spec["date_col"], spec["value_expr"], spec["value_name"],
-                               spec["horizon"], spec["grain"])
+    res = forecasting.run(Path(ds.file_path), ds.table_name, ds.profile, question, horizon)
     best = res["models"][0]
-    _record(db, ds, "forecasting", spec["value_name"], res["best_model"], {"mae": best["mae"], "rmse": best["rmse"]}, {})
+    _record(db, ds, "forecasting", res["measure_text"], res["best_model"], {"mae": best["mae"], "rmse": best["rmse"], "error_pct": res["error_pct"]},
+            {k: res[k] for k in ("selection_reason", "naive_error_pct", "tests", "tested_ahead", "grain")})
     return res
