@@ -136,3 +136,51 @@ def test_chatty_wording_is_answered_without_a_warning(question, profile, part):
 @pytest.mark.parametrize("word", ["profit", "late", "early", "cricket", "online", "refund", "delivered", "family", "city", "age"])
 def test_words_that_could_name_data_are_still_reported(word):
     assert word in not_understood(f"hey how many {word} orders did we roughly get", SALES)
+
+
+STEPS = pd.DataFrame({
+    "order_id": range(10), "order_date": pd.date_range("2024-01-01", periods=10), "customer_id": [1, 1, 2, 2, 3, 3, 4, 4, 5, 5],
+    "region": ["North"] * 6 + ["West"] * 4, "category": ["Toys", "Toys", "Toys", "Toys", "Books", "Books", "Books", "Books", "Books", "Toys"],
+    "payment": ["UPI", "UPI", "UPI", "Card", "Card", "Card", "UPI", "UPI", "Card", "Card"],
+    "quantity": [1, 1, 1, 1, 2, 1, 5, 5, 5, 9], "unit_price": [2.51, 2.52, 2.53, 2.54, 2.55, 2.56, 10.51, 10.52, 10.53, 10.54]})
+
+
+@pytest.mark.parametrize("question, row", [  # West has the most revenue, North the most orders
+    ("in the region with the highest revenue, which category sells the most units", ("Books", "West", 15)),
+    ("which category sells the most units in our best region", ("Books", "West", 15)),
+    ("how many orders came from the region with the most orders", ("North", 6)),
+    ("average quantity in the region with the second highest revenue", ("North", 1.17)),
+])
+def test_two_steps(question, row):
+    import duckdb
+    profile = profile_dataframe(STEPS)
+    out = sql(question, profile)
+    con = duckdb.connect()
+    con.register("t", STEPS)
+    assert con.execute(out["sql"]).fetchone() == row and not out["notes"], out
+
+
+def test_a_share_inside_the_best_group():
+    import duckdb
+    out = sql("what percentage of orders in our best region are paid by UPI", profile_dataframe(STEPS))
+    con = duckdb.connect()
+    con.register("t", STEPS)
+    row = con.execute(out["sql"]).fetchdf().iloc[0]
+    assert (row["payment"], row["percent_of_total"], row["region"]) == ("UPI", 50.0, "West") and not out["notes"]
+
+
+def test_a_second_step_that_cannot_be_done_is_said():
+    out = sql("average quantity in our best warehouse", profile_dataframe(STEPS))
+    assert out["notes"]
+
+
+def test_revenue_without_any_amount_is_not_a_row_count_in_disguise():
+    out = sql("which section has the highest revenue", CLASS)
+    assert any("no price or amount" in n for n in out["notes"])
+
+
+def test_two_steps_in_hinglish():
+    said = to_english("sabse zyada revenue wale region me kaunsi category sabse zyada bikti hai")
+    assert said.startswith("in the region with the highest revenue, which category has")
+    assert "first_step" in sql(said, profile_dataframe(STEPS))["sql"]
+    assert "first_step" not in sql(to_english("sabse zyada bikri kaunse region me hui"), profile_dataframe(STEPS))["sql"]

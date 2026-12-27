@@ -61,9 +61,17 @@ def is_hinglish(text: str) -> bool:
     return bool(_CLEAR.search(text))
 
 
+# "sabse zyada revenue wale region me ...": the first of two steps
+_FIRST_STEP = re.compile(r"\b(?:jis\s+)?sabse\s+(zyada|jyada|jyaada|zyaada|kam)\s+(\w+(?:\s+\w+)?)\s+wal[aei]\s+(\w+)\s+(?:mein|me|mai|ka|ki|ke|se)\b", re.I)
+
+
 def to_english(text: str) -> str:
     if not is_hinglish(text):
         return text
+    if (m := _FIRST_STEP.search(text)) and len((text[:m.start()] + text[m.end():]).split()) >= 3:
+        measure = to_english(f"{m[2]} batao")
+        rest = to_english(f"{text[:m.start()]} {text[m.end():]} batao")
+        return f"in the {m[3]} with the {'lowest' if m[1].lower() == 'kam' else 'highest'} {measure}, {rest}"
     # A quoted value, and "South ka revenue" -> "revenue for South", must keep its spelling.
     t = " " + text.strip().rstrip("?.!। ") + " "
     for pattern, new in _STEPS:

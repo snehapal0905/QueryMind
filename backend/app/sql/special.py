@@ -20,6 +20,26 @@ MORE_BY = re.compile(r"\bhow (?:much|many)\b.{0,40}?\b(more|less|fewer|higher|lo
 WEEKDAY = re.compile(r"\bdays? of (?:the )?week\b|\b(?:which|by|per|each) weekday\b")
 
 
+_THE_ONE = re.compile(rf"\b(?:in|for|from|of|within|at|by|on) the (\w+(?: \w+)?) (?:with|that has|that had|having|which has) the "
+                      rf"((?:(?:{'|'.join(_PLACES)})[\s-]+)?(?:{_SUPERLATIVE})\b.*?)(?=,|\?|\.?$|\s+(?:which|what|who|how|show|give|list|are|is|was|were|do|does|did|paid|used)\b)", re.I)
+_OUR_BEST = re.compile(r"\b(in|for|from|within|at) (?:our|my|the) (best|top|worst|biggest|largest)(?:[\s-](?:selling|performing|earning))? (\w+)\b(?! (?:with|that|by)\b)", re.I)
+
+
+def split_steps(question: str, sales: bool) -> tuple[str, str] | None:
+    """"In the region with the highest revenue, which category sells most" -> ("which region has the highest revenue",
+    "which category sells most"). None for an ordinary question."""
+    if sales:  # "in our best region" means the one with the most revenue
+        best = _OUR_BEST.search(question)
+        if best and best[3].lower() not in {"one", "price", "value", "month", "day", "week", "year", "quarter"}:
+            first = f"which {best[3]} has the {'lowest' if best[2].lower() == 'worst' else 'highest'} revenue"
+            return first, re.sub(r"\s+", " ", question[:best.start()] + " " + question[best.end():]).strip(" ,?.")
+    m = _THE_ONE.search(question)
+    if not m:
+        return None
+    rest = (question[:m.start()] + " " + question[m.end():]).strip(" ,?.")
+    return (f"which {m[1]} has the {m[2].strip()}", re.sub(r"\s+", " ", rest)) if len(rest.split()) >= 2 else None
+
+
 def ordinal(q: str) -> tuple[str, int]:
     """"second highest" -> place 2, with the word blanked."""
     m = _ORDINAL.search(q)
@@ -96,6 +116,8 @@ def doubts(q: str, sql: str, vocab: set[str]) -> list[str]:
         out.append("You asked for an average, but this is not one.")
     if re.search(rf"(?<!at )\b(?:{_SUPERLATIVE})\b", q) and not re.search(r"GROUP BY|MAX\(|MIN\(", sql):
         out.append("I could not work out what to rank, so this is one overall figure, not the highest or lowest.")
+    if re.search(r"\b(revenue|sales|income|turnover|earnings?)\b", q) and not re.search(r"\b(?:SUM|AVG|MAX|MIN|MEDIAN)\(", sql):
+        out.append("I found no price or amount to work out revenue from, so this counts rows instead.")
     if MORE_BY.search(q) and "difference" not in sql:
         out.append("I could not work out the difference you asked for.")
     for m in re.finditer(r"\b(new|repeat|returning|loyal|first[- ]time) (?:customers?|buyers?|clients?|users?|orders?)\b", q):

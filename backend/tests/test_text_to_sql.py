@@ -60,11 +60,14 @@ def test_share_uses_the_total_over_every_group(client, retail, question, expecte
     assert [[r[0], r[-1]] for r in out["result"]["rows"]] == expected
 
 
-def test_two_step_question_is_not_answered_silently(client, retail):
+def test_two_step_question_is_answered_or_flagged(client, retail):
     from app.sql.generator import rule_based_sql
     ds = client.get(f"/api/datasets/{retail['id']}").json()
-    q = "In the region with the highest revenue, which product category sells the most units?"
-    assert any("two steps" in n for n in rule_based_sql(q, ds["table_name"], ds["profile"])["notes"])
+    ask = lambda q: rule_based_sql(q, ds["table_name"], ds["profile"])  # noqa: E731
+    out = ask("In the region with the highest revenue, which product category sells the most units?")
+    assert "first_step" in out["sql"] and not out["notes"]
+    out = ask("In the warehouse with the highest revenue, which product category sells the most units?")
+    assert any("two steps" in n for n in out["notes"])
 
 
 def test_words_inside_other_words_and_true_false_columns(tmp_path):

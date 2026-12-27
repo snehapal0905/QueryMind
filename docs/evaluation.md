@@ -159,6 +159,10 @@ says so. When two datasets fit equally well and neither is open, the answer name
 Third round: ordinary conversation ("roughly", "folks", "in terms of") is no longer reported as missing data, while words that
 could name data ("profit", "late", "online") still are. "Number of orders placed by customers" counts orders, not customers.
 
+Two-step questions ("in the region with the highest revenue, which category sells most", "average discount in our worst region",
+also in Hinglish) are now answered: the first group is found in a subquery and the rest runs inside it. If one of the steps is not
+understood, the answer says so. This did not change the locked score, which has no such question that it newly solves.
+
 ```bash
 python eval/run_accuracy.py --set dev2     # lists the failures; also --set dev
 python eval/run_accuracy.py --set locked   # totals only

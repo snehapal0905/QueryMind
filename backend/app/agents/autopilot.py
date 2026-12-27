@@ -610,6 +610,11 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         msg = ins.get("summary") or "I could not answer that."
         if len(catalog.tables(run.db)) > 1:
             msg += f"\n\n*From {name}.*"
+        if final and (step := re.search(r"only inside that ([\w ]+):", final.get("explanation") or "")):  # say which one was found
+            cols_, rows = final["result"]["columns"], final["result"]["rows"]
+            at = next((i for i, c in enumerate(cols_) if c.replace("_", " ").lower() == step[1].lower()), None)
+            if at is not None and rows and len(rows) > 1:
+                msg = f"The {step[1]} is **{rows[0][at]}**. " + msg
         if final and final.get("explanation"):
             msg += f"\n\n*How I read it: {final['explanation']}*"
         notes = [n for n in (_other_reading(ranked, open_id), phrasing.spelling_note(spelling) if spelling else "") if n] + (ins.get("notes") or [])

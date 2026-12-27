@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import re
 
+import sqlglot
+from sqlglot import exp
+
 from app.llm import client as llm
 from app.rag.chunking import column_roles, infer_metrics
 from app.rag.embeddings import tokenize
@@ -181,9 +184,47 @@ def _share_sql(table: str, measure: str, alias: str, group_dims: list[str], valu
 
 
 def rule_based_sql(question: str, table: str, profile: dict) -> dict:
+    if two := _two_step_sql(question, table, profile):
+        return two
     out = _rules_sql(question, table, profile)
+    if not NESTED.search(question.lower()) and special.split_steps(
+            adapt(question, profile), "revenue" in {m["name"] for m in infer_metrics(table, profile["column_profiles"])}):
+        out["notes"].append("This question has two steps, and I could only do one of them, so this may not answer it.")
     out["notes"] = out["notes"] + special.doubts(adapt(question, profile).lower(), out["sql"], vocabulary(profile))
     return out
+
+
+def _two_step_sql(question: str, table: str, profile: dict) -> dict | None:
+    """Find the group first, then answer the rest inside it. None when either step is not fully understood."""
+    metrics = {m["name"] for m in infer_metrics(table, profile["column_profiles"])}
+    steps = special.split_steps(adapt(question, profile), "revenue" in metrics)
+    if not steps:
+        return None
+    first, second = (rule_based_sql(s, table, profile) for s in steps)
+    a, b = (sqlglot.parse_one(x["sql"], read="duckdb") for x in (first, second))
+    dims = {c["name"] for c in profile["column_profiles"] if c["semantic_type"] in {"categorical", "boolean", "identifier", "text"}}
+    group = a.args.get("group")
+    if not (isinstance(a, exp.Select) and isinstance(b, exp.Select) and group and len(group.expressions) == 1 and group.expressions[0].name in dims
+            and b.args.get("from_")) or [n for n in first["notes"] + second["notes"] if not (n.startswith("I read ") or n.endswith("left out of the total."))]:
+        return None
+    dim = group.expressions[0].name
+    if any(c.name == dim for c in b.find_all(exp.Column)):
+        return None
+    chosen = exp.select(dim).from_(a.limit(1).subquery("first_step"))
+    simple = isinstance(b.args["from_"].this, exp.Table)
+    for select in list(b.find_all(exp.Select)):  # a share reads the table twice: once for the part, once for the total
+        if isinstance(select.args["from_"].this, exp.Table):
+            select.where(exp.column(dim).eq(chosen.copy().subquery()), copy=False)
+    # Name the group that was found, after the column being ranked.
+    if not simple:
+        b.append("expressions", exp.alias_(chosen.copy().subquery(), dim))
+    elif inner := b.args.get("group"):
+        b.set("expressions", [*b.expressions[:-1], exp.column(dim), b.expressions[-1]])
+        inner.append("expressions", exp.column(dim))
+    else:
+        b.set("expressions", [exp.func("MAX", exp.column(dim)).as_(dim), *b.expressions])
+    return {"sql": b.sql(dialect="duckdb", pretty=True), "generator": "rule-based", "notes": first["notes"] + second["notes"],
+            "explanation": f"First finds {steps[0]}. Then, only inside that {dim.replace('_', ' ')}: {second['explanation'][:1].lower()}{second['explanation'][1:]}"}
 
 
 def _rules_sql(question: str, table: str, profile: dict) -> dict:
