@@ -8,7 +8,8 @@ from pydantic import Field
 
 from app.agents.charts import charts_from_ml
 from app.services import catalog, explore, ml_service, model_registry
-from app.tools.data import DatasetRef, frame, save_frame
+from app.sql import subset
+from app.tools.data import DatasetRef, Where, frame, save_frame
 from app.tools.registry import ToolContext, ToolError, tool
 
 
@@ -43,7 +44,7 @@ def decision_tree(ctx: ToolContext, dataset: DatasetRef,
 @tool(risk="write")
 def rank_at_risk(ctx: ToolContext, dataset: DatasetRef,
                  target: Annotated[str, Field(description="Yes/no column, such as churn")],
-                 limit: Annotated[int, Field(ge=1, le=50)] = 10) -> dict:
+                 limit: Annotated[int, Field(ge=1, le=50)] = 10, where: Where = None) -> dict:
     """List the rows most likely to turn "yes" among those where it has not happened yet, such as customers likely to churn. Uses the saved model for this column, or trains one."""
     name, ds, df = frame(ctx, dataset)
     if target not in df.columns:
@@ -60,12 +61,14 @@ def rank_at_risk(ctx: ToolContext, dataset: DatasetRef,
     yes = str(model.card["positive_class"])
     df["chance"] = model_registry.chances(ctx.db, model, df)
     open_rows = df[df[target].astype(str) != yes]
+    if where:
+        open_rows = open_rows[open_rows["row"].isin(frame(ctx, dataset, where)[2].index)]
     top = open_rows.nlargest(limit, "chance")
     ids = [c["name"] for c in catalog.columns(ds) if c["semantic_type"] in {"identifier", "text"} and df[c["name"]].is_unique]
     label = ids[0] if ids else "row"
     facts = [f["feature"] for f in model.card["top_features"] if f["feature"] in df.columns][:3]
     plain = lambda v: v.item() if hasattr(v, "item") else v  # noqa: E731
-    return {"target": target, "meaning": f"{target} = {yes}", "label_column": label, "considered": len(open_rows), "model_id": model.id,
+    return {"target": target, "meaning": f"{target} = {yes}", **({"only_rows_where": subset.words(where)} if where else {}), "label_column": label, "considered": len(open_rows), "model_id": model.id,
             "rows": [{"row": int(r["row"]), **({label: plain(r[label])} if ids else {}), "chance": round(float(r["chance"]), 3),
                       "facts": {f: plain(r[f]) for f in facts}} for _, r in top.iterrows()],
             "test_metrics": model.metrics,
@@ -126,12 +129,13 @@ def forecast(ctx: ToolContext, dataset: DatasetRef,
 
 @tool(core=True)
 def find_anomalies(ctx: ToolContext, dataset: DatasetRef,
-                   share: Annotated[float, Field(gt=0, le=0.2, description="Expected share of unusual rows")] = 0.01) -> dict:
+                   share: Annotated[float, Field(gt=0, le=0.2, description="Expected share of unusual rows")] = 0.01,
+                   features: list[str] | None = None, where: Where = None) -> dict:
     """Find unusual rows and say which values make them unusual."""
-    _, ds, _ = frame(ctx, dataset)
-    r = ml_service.run_anomaly(ctx.db, ds, share)
+    _, ds, df = frame(ctx, dataset, where)
+    r = ml_service.run_anomaly(ctx.db, ds, share, features, df)
     ctx.charts += charts_from_ml({"anomaly_detection": r})
-    return {"rows_scanned": r["rows_scanned"], "unusual_rows": r["isolation_forest_count"],
+    return {**({"only_rows_where": subset.words(where)} if where else {}), "rows_scanned": r["rows_scanned"], "unusual_rows": r["isolation_forest_count"],
             "confirmed_by_second_method": r["high_confidence_count"], "main_drivers": r["top_drivers"],
             "examples": [{"row": a["row"], "reasons": a["reasons"], "values": a["values"]} for a in r["anomalies"][:8]],
             "note": "Unusual does not mean wrong or fraudulent; these rows need review."}
@@ -140,13 +144,14 @@ def find_anomalies(ctx: ToolContext, dataset: DatasetRef,
 @tool(core=True)
 def segment_rows(ctx: ToolContext, dataset: DatasetRef,
                  features: list[str] | None = None,
-                 segments: Annotated[int | None, Field(ge=2, le=12, description="Leave empty to choose automatically")] = None) -> dict:
+                 segments: Annotated[int | None, Field(ge=2, le=12, description="Leave empty to choose automatically")] = None,
+                 where: Where = None) -> dict:
     """Group similar rows (for example customers) into segments and describe each one."""
-    _, ds, _ = frame(ctx, dataset)
-    r = ml_service.run_clustering(ctx.db, ds, features, segments)
+    _, ds, df = frame(ctx, dataset, where)
+    r = ml_service.run_clustering(ctx.db, ds, features, segments, df)
     ctx.charts += charts_from_ml({"clustering": r})
     score = next(s["silhouette"] for s in r["k_scores"] if s["k"] == r["best_k"])
-    out = {"segments": r["clusters"], "why": r["selection_reason"]}
+    out = {**({"only_rows_where": subset.words(where)} if where else {}), "segments": r["clusters"], "why": r["selection_reason"]}
     if score < 0.25:
         out["note"] = f"Silhouette is only {score}: the segments overlap a lot, so treat them as a rough guide."
     return out

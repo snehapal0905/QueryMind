@@ -12,6 +12,7 @@ from app.database.models import Dataset, MlExperiment, TrainedModel
 from app.ml import change, task_detection
 from app.rag.embeddings import tokenize
 from app.services import catalog, explore
+from app.sql import subset
 
 TERMS = {
     r"p[- ]?values?": "A **p-value** says how often a difference at least this big would appear if there were no real difference. Below 0.05 is usually called significant. It does not say how big or important the difference is.",
@@ -95,6 +96,8 @@ def cannot(q: str, name: str, ds: Dataset) -> str | None:
     cols = catalog.columns(ds)
     if re.search(r"\bforecast\w*|\bprojections?\b|\bpredict\w*\b.*\bnext (?:\w+ )?(?:day|week|month|quarter|year)", q) and not any(c["semantic_type"] == "datetime" for c in cols):
         return f"I cannot forecast from **{name}**: it has no date column, so there is no past to continue. Load data with a date on each row, or ask me to predict a column instead."
+    if missing_part := plot_request(q, name, ds)[1]:
+        return missing_part
     if (re.search(task_detection.MODEL, q) or _TREE.search(q)) and task_detection.pick_target(q, ds.profile) is None:
         fit = [c["name"] for c in cols if c["semantic_type"] in {"boolean", "numeric"} or c["semantic_type"] == "categorical" and c["unique"] <= 10]
         if fit:
@@ -187,9 +190,80 @@ def named(q: str, table: str, columns: list[dict]) -> list[str]:
     return sorted(keep, key=found.get)
 
 
+def columns_in(q: str, cols: list[dict], types: set[str]) -> list[str]:
+    """Columns the question names, in its order. One word is enough when only one column has it: "tenure" is tenure_months."""
+    usable = [c["name"] for c in cols if c["semantic_type"] in types]
+    words = [w.rstrip("s") for w in tokenize(q)]
+    parts = {n: [w.rstrip("s") for w in tokenize(n)] for n in usable}
+    same = lambda w, p: w == p or len(p) >= 5 and w.startswith(p) and len(w) - len(p) <= 3  # noqa: E731  churned -> churn
+    found: dict[str, int] = {}
+    taken: set[int] = set()
+    for n in sorted(usable, key=lambda n: -len(parts[n])):
+        for i in range(len(words) - len(parts[n]) + 1):
+            span = set(range(i, i + len(parts[n])))
+            if parts[n] and not span & taken and all(same(words[i + j], p) for j, p in enumerate(parts[n])):
+                found[n] = i
+                taken |= span
+                break
+    for i, w in enumerate(words):
+        owners = [n for n in usable if len(w) >= 4 and w in parts[n]]
+        if i not in taken and len(owners) == 1 and owners[0] not in found:
+            found[owners[0]] = i
+    return sorted(found, key=found.get)
+
+
+_NUMBERS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}
+_KINDS = (("correlation", re.compile(r"\bcorrelation (?:matrix|table|plot|chart|heat ?map)\b|\bheat ?map\b|\b(?:show|find|all|list|what are)\b.*\bcorrelations\b|^correlations?$")),
+          ("scatter", re.compile(r"\bscatter(?:[- ]?plot|[- ]?graph| chart| diagram)?\b|\bplot\b.*\b(?:vs\.?|versus|against)\b")),
+          ("box", re.compile(r"\bbox(?:[- ]?plots?| and whiskers?(?: plot)?| chart)\b|\boutliers?\b|\bextreme values\b")),
+          ("histogram", re.compile(r"\bhistogram\b|\b(?:frequency )?distribution\b|\bhow (?:is|are) .* (?:distributed|spread)\b")))
+
+
+def _with(args: dict, q: str, name: str, ds: Dataset, skip: set[str] = frozenset()) -> dict:
+    """Adds the filter the question names, so that it is never dropped silently."""
+    where, _ = subset.only_rows(q, name, ds.profile, skip)
+    return {**args, "where": where} if where else args
+
+
+def plot_request(q: str, name: str, ds: Dataset) -> tuple[dict | None, str | None]:
+    """(arguments for the plot tool, or None; what is missing, or None)."""
+    kind = next((k for k, pattern in _KINDS if pattern.search(q)), None)
+    if kind is None:
+        return None, None
+    cols = catalog.columns(ds)
+    args = _with({"dataset": name, "kind": kind}, q, name, ds)
+    used = args.get("where", "")
+    said = columns_in(q, cols, {"numeric", "categorical", "boolean"})
+    numeric = [c["name"] for c in cols if c["semantic_type"] == "numeric"]
+    numbers = [c for c in said if c in numeric and c not in used]
+    groups = [c for c in said if c not in numeric and c not in used and re.search(r"\b(?:by|per|for each|across|between|in each)\b", q)]
+    example = lambda k: " and ".join(f"`{c}`" for c in numeric[:k])  # noqa: E731
+    if kind == "correlation":
+        return (args, None) if len(numeric) > 1 else (None, f"**{name}** has fewer than two number columns, so there is nothing to correlate.")
+    if kind == "scatter":
+        if len(numbers) == 2:
+            return {**args, "x": numbers[0], "y": numbers[1]}, None
+        return None, "Name two number columns for a scatter plot" + (f", such as {example(2)}." if len(numeric) > 1 else f", but **{name}** does not have two.")
+    if len(numbers) == 1:
+        if groups:
+            return {**args, "kind": "box", "x": numbers[0], "by": groups[0]}, None
+        return {**args, "x": numbers[0]}, None
+    if numbers or said or re.search(r"\boutliers?|distribut|spread|extreme", q) or not numeric:
+        return None, None  # the other routes know more: outliers in all columns, or counts of a category
+    return None, f"Which column should I plot? For example {example(1)}."
+
+
 def route(q: str, name: str, ds: Dataset) -> tuple[str, dict] | None:
     """Requests that go to the newer tools."""
     cols = catalog.columns(ds)
+    if (wanted := plot_request(q, name, ds)[0]) is not None:
+        return "plot", wanted
+    if re.search(r"\b(?:anomal\w+|unusual|outliers?|suspicious|strange|abnormal|weird)\b", q) and any(c["semantic_type"] == "numeric" for c in cols) \
+            and not re.search(r"\bhow many\b|\bwhy\b", q):
+        numbers = columns_in(q, cols, {"numeric"})
+        args = _with({"dataset": name}, q, name, ds)
+        numbers = [c for c in numbers if c not in args.get("where", "")]
+        return "find_anomalies", {**args, **({"features": numbers} if numbers else {})}
     if m := re.search(r"\b(?:first|top|show|sample|preview)\s+(?:me\s+)?(?:the\s+)?(?:first\s+)?(\d+)?\s*(?:rows|records|lines|entries)\b", q):
         return "run_sql", {"sql": f"SELECT * FROM {name} LIMIT {min(int(m[1] or 10), 50)}"}
     if _TREE.search(q) and (goal := task_detection.pick_target(q, ds.profile)):
@@ -198,23 +272,40 @@ def route(q: str, name: str, ds: Dataset) -> tuple[str, dict] | None:
     flag = next((c["name"] for c in cols if c["semantic_type"] in {"boolean"} and explore.TARGET.search(c["name"])
                  and (c["name"] in who or f"{c['name']}_rate" in who or c["name"] == "churn" and re.search(r"\b(leave|leaving|churn\w*|quit|cancel)", q))), None)
     if flag and re.search(r"\b(who|which|list|show|find)\b.*\b(likely|risk|going|about) ?(to|of)?\b|\bat risk\b", q) and not re.search(r"\brate\b", q):
-        return "rank_at_risk", {"dataset": name, "target": flag}
+        return "rank_at_risk", _with({"dataset": name, "target": flag}, q, name, ds, {flag})
     if re.search(r"\bwhat (?:drives?|affects?|influences?|causes?|impacts?)\b|\b(?:drivers?|factors?|reasons?) (?:of|behind|for)\b|\bhow (?:(?:to|can i|do i|can we|do we) )?(?:reduce|lower|increase|improve|raise|grow)\b|\b(?:reduce|lower|increase|improve|grow)\b.*\bhow\b", q):
         if flag:
             return "find_drivers", {"dataset": name, "measure": f"{flag}_rate"}
         if who:
             return "find_drivers", {"dataset": name, "measure": who[0]}
+    if len(who) < 2 and re.search(r"\bsignificant|\bdiffer", q):
+        who = columns_in(q, cols, {"numeric", "categorical", "boolean"})
     if len(who) >= 2 and re.search(r"\b(correlat\w*|affects?|impacts?|influences?|depends?|related|relationship|relation|link|significant\w*|differ\w*|statistical\w*)\b", q) \
             and not re.search(r"\bdatasets?|tables?|files?\b", q):
         return "test_relationship", {"dataset": name, "a": who[0], "b": who[1]}
     if re.search(r"\b(segments?|cluster\w*|personas?)\b|\bgroup similar\b", q) and not re.search(r"\b(by|per|each|which) (?:customer )?segments?\b", q) \
             and not any("segment" in w or "cluster" in w for w in who if re.search(rf"\b{re.escape(w.replace('_', ' '))}\b", q)):
-        return "segment_rows", {"dataset": name}
+        args = _with({"dataset": name}, q, name, ds)
+        if m := re.search(r"\b(?:by|using|based on|on)\b(.*)", q):
+            if chosen := [c for c in columns_in(m[1], cols, {"numeric", "categorical", "boolean"}) if c not in args.get("where", "")]:
+                args["features"] = chosen
+        if m := re.search(rf"\b(\d+|{'|'.join(_NUMBERS)}) (?:\w+ )?(?:segments?|clusters?|groups?|personas?)\b", q):
+            args["segments"] = min(max(int(m[1]) if m[1].isdigit() else _NUMBERS[m[1]], 2), 12)
+        return "segment_rows", args
     return None
 
 
 def say(tool: str, r: dict) -> str | None:
     """The result in words."""
+    if kept := r.get("only_rows_where"):
+        text = say(tool, {k: v for k, v in r.items() if k != "only_rows_where"})
+        return text and f"*Only rows where {kept}.*\n\n{text}"
+    if tool == "plot":
+        return r["summary"]
+    if tool == "find_anomalies":
+        rows = "\n".join(f"- Row {x['row'] + 1}: {'; '.join(x['reasons'])}" for x in r["examples"][:5] if x["reasons"])
+        return (f"{r['unusual_rows']:,} of {r['rows_scanned']:,} rows are the most unusual, and {r['confirmed_by_second_method']:,} of them are confirmed by a second method."
+                + (f" The first ones:\n\n{rows}" if rows else "") + "\n\nI look for the most unusual 1% of rows, so there are always some. Unusual does not mean wrong.")
     if tool == "run_sql":
         return f"Here are {len(r['rows'])} rows of the data."
     if tool == "find_drivers":

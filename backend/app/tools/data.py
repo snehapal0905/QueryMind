@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
+import duckdb
 import pandas as pd
 from pydantic import Field
 
@@ -15,15 +16,34 @@ from app.rag.chunking import infer_metrics
 from app.rag.ingestion import ensure_indexed
 from app.services import catalog, dashboards, data_engine, documents
 from app.services import datasets as dataset_service
+from app.sql import subset
 from app.tools.registry import ToolContext, ToolError, tool
 
 DatasetRef = Annotated[str, Field(description="Table name, file name or id of a dataset")]
 SHOWN_ROWS = 50
 
 
-def frame(ctx: ToolContext, ref: str):
+Where = Annotated[str | None, Field(description="SQL condition to keep only some rows, such as region = 'North'")]
+
+
+def frame(ctx: ToolContext, ref: str, where: str | None = None):
+    """The rows keep their original index, also when filtered."""
     name, ds = catalog.resolve(ctx.db, ref)
-    return name, ds, pd.read_parquet(ds.file_path)
+    df = pd.read_parquet(ds.file_path)
+    if not where:
+        return name, ds, df
+    try:
+        condition = subset.checked(where, name, list(df.columns))
+        con = data_engine._connect({name: Path(ds.file_path)})
+        try:
+            rows = con.execute(f'SELECT rowid FROM "{name}" WHERE {condition}').fetchnumpy()["rowid"]
+        finally:
+            con.close()
+    except (ValueError, duckdb.Error) as exc:
+        raise ToolError(str(exc).splitlines()[0]) from exc
+    if not len(rows):
+        raise ToolError(f"No rows match {subset.words(condition)}.")
+    return name, ds, df.iloc[sorted(rows)]
 
 
 def save_frame(ctx: ToolContext, df: pd.DataFrame, name: str):
@@ -134,6 +154,33 @@ def create_chart(ctx: ToolContext,
     ctx.charts.append({"type": kind, "title": title, "x_label": r["columns"][0], "y_label": r["columns"][y], "data": data,
                        "sql": sql})  # lets the person pin it to a dashboard
     return {"shown": True, "points": len(data), "data": [[d["x"], d["y"]] for d in data[:SHOWN_ROWS]]}
+
+
+@tool()
+def plot(ctx: ToolContext, dataset: DatasetRef,
+         kind: Annotated[Literal["histogram", "box", "scatter", "correlation"], Field(description="box also lists outliers by the 1.5 x IQR rule")],
+         x: Annotated[str | None, Field(description="Number column. Not needed for correlation")] = None,
+         y: Annotated[str | None, Field(description="Second number column, for scatter")] = None,
+         by: Annotated[str | None, Field(description="Group column, for box")] = None,
+         where: Where = None) -> dict:
+    """Show the spread of one column, two columns against each other, or all correlations, with the facts in words. For totals and averages use create_chart."""
+    from app.services import plots
+    _, ds, df = frame(ctx, dataset, where)
+    for c in (x, y, by):
+        if c and c not in df.columns:
+            raise ToolError(f"Unknown column '{c}'. Columns: {', '.join(df.columns)}.")
+    if kind == "correlation":
+        facts, chart = plots.correlations(df, [c["name"] for c in catalog.columns(ds) if c["semantic_type"] == "numeric"])
+    elif not x or kind == "scatter" and not y:
+        raise ToolError("Name the column to plot." if kind != "scatter" else "Name two number columns, x and y.")
+    elif kind == "scatter":
+        facts, chart = plots.scatter(df, x, y)
+    else:
+        facts, chart = plots.histogram(df, x) if kind == "histogram" else plots.box(df, x, by)
+    if where:
+        chart["title"] += f", {subset.words(where)}"
+    ctx.charts.append(chart)
+    return {**facts, **({"only_rows_where": subset.words(where), "rows_used": len(df)} if where else {})}
 
 
 @tool()

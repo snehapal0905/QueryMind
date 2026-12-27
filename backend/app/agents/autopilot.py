@@ -458,7 +458,32 @@ def _other_reading(ranked: list, open_id: int | None) -> str:
     return f"I used **{name}**, but **{other}** fits this question about as well. If you meant that one, open it or name it in the question."
 
 
+_CHART = re.compile(r"\b(?:(?:draw|plot|make|create|build|show|give|generate)(?: me)? )?(?:an? |the )?(?:(bar|column|line|pie|donut|doughnut) )?(?:chart|graph|plot|diagram)s?\b(?: (?:of|for|showing|to show|with))?|^(?:draw|plot)\b", re.I)
+
+
+def _chart_words(text: str) -> tuple[str, str | None]:
+    """"Pie chart of revenue by region" -> ("revenue by region", "pie"). The question decides the data, the words only the look."""
+    m = _CHART.search(text)
+    if not m or re.search(r"\b(?:scatter|box|histogram|heat ?map|correlation|dashboard)", text, re.I):
+        return text, None
+    rest = re.sub(r"\s+", " ", text[:m.start()] + " " + text[m.end():]).strip(" ,.")
+    return (rest, "pie" if (m[1] or "").lower() in {"pie", "donut", "doughnut"} else "chart") if len(rest) > 2 else (text, None)
+
+
+def _as_pie(chart: dict) -> str | None:
+    """Turns a bar chart into a pie when its parts make a whole; otherwise says why not."""
+    ys = [d["y"] for d in chart["data"]]
+    if chart["type"] != "bar" or re.search(r"avg|average|rate|median|min_|max_|pct|share", chart["y_label"]):
+        return "A pie shows parts of a whole, and these values do not add up to one, so this is a bar chart."
+    if len(ys) > 7 or any(y is None or y < 0 for y in ys) or not sum(ys):
+        return "A pie is hard to read with more than 7 parts, so this is a bar chart." if len(ys) > 7 else "These values cannot be parts of a whole, so this is a bar chart."
+    chart["type"] = "pie"
+    return None
+
+
 _HOW = {
+    "plot": "A plot shows what an average hides: tails, gaps and groups. A common mistake is to report only the mean when a few extreme rows move it.",
+    "find_anomalies": "Two methods look for rows that are easy to separate from the rest or lie far from their neighbours. A common mistake is to delete such rows without looking at them.",
     "decision_tree": "At each step the tree picks the one question that separates the answers best, then repeats inside each part. A common mistake is to let it grow deep: it then fits this data and fails on new rows.",
     "test_relationship": "The test compares what you see with what chance alone would give, and the effect size says how big it is. A common mistake is to read \"related\" as \"causes\".",
     "find_drivers": "Every column is split into groups and tested, and the p-values are adjusted because many columns are tried. A common mistake is to act on the top column as if it were the cause.",
@@ -546,6 +571,7 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         if merged := followup.merge(asked, text, profile):
             text = continued = merged
             said, open_id = merged.lower(), ds_before.id
+    text, look = _chart_words(text)
     ranked, q = _rank_datasets(run.db, text, open_id), text.lower()
     picked = ranked[0][1] if ranked else None
     if picked is None:
@@ -646,12 +672,14 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     elif wide := _joined(run, text, name, ds, _other_reading(ranked, open_id)):
         yield from _say_joined(run, wide, text, continued, [phrasing.spelling_note(spelling)] if spelling else [], prefs.teach)
     else:
+        text = re.sub(r"\b(?:the )?(?:frequency )?distribution of\b", " ", text, flags=re.I).strip() or text  # of a category: its counts
         tid = f"b{len(run.events)}"
         yield run._emit({"type": "tool_call", "id": tid, "name": "classic_pipeline", "args": {"dataset": name, "question": text}})
         t0 = time.perf_counter()
         with rules_only():
             res = agent_service.run_once(run.db, ds, text)
         final, ins = (res.get("sql") or {}).get("final"), res.get("insights") or {}
+        no_pie = _as_pie(res["charts"][0]) if look == "pie" and res.get("charts") else None
         yield run._emit({"type": "tool_result", "id": tid, "name": "classic_pipeline", "ok": res.get("status") == "completed",
                          "charts": res.get("charts") or [], "ms": round((time.perf_counter() - t0) * 1000),
                          "result": {"steps": [s["summary"] for s in res.get("trace", [])],
@@ -669,7 +697,7 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
             msg += f"\n\n*How I read it: {final['explanation']}*"
         if continued:
             msg = f"*{continued[:1].upper()}{continued[1:]}:*\n\n{msg}"
-        notes = [n for n in (_other_reading(ranked, open_id), phrasing.spelling_note(spelling) if spelling else "") if n] + (ins.get("notes") or [])
+        notes = [n for n in (_other_reading(ranked, open_id), phrasing.spelling_note(spelling) if spelling else "") if n] + (ins.get("notes") or []) + ([no_pie] if no_pie else [])
         msg += "".join(f"\n\n> {n}" for n in notes)
         if prefs.teach and final:
             msg += f"\n\n**How it works:** {_explain_sql(final['sql'])}"

@@ -34,17 +34,19 @@ def run_prediction(db, ds: Dataset, target: str, features: list[str] | None = No
     return res
 
 
-def run_anomaly(db, ds: Dataset, contamination: float = 0.01, features: list[str] | None = None) -> dict:
+def run_anomaly(db, ds: Dataset, contamination: float = 0.01, features: list[str] | None = None,
+                df: pd.DataFrame | None = None) -> dict:
     from app.ml import anomaly
-    res = anomaly.detect_anomalies(_df(ds), ds.profile, contamination, features)
+    res = anomaly.detect_anomalies(_df(ds) if df is None else df, ds.profile, contamination, features)
     _record(db, ds, "anomaly_detection", "", "IsolationForest+LOF",
             {"anomaly_pct": res["anomaly_pct"], "high_confidence": res["high_confidence_count"]}, {})
     return res
 
 
-def run_clustering(db, ds: Dataset, features: list[str] | None = None, k: int | None = None) -> dict:
+def run_clustering(db, ds: Dataset, features: list[str] | None = None, k: int | None = None,
+                   df: pd.DataFrame | None = None) -> dict:
     from app.ml import clustering
-    res = clustering.cluster(_df(ds), ds.profile, features, k)
+    res = clustering.cluster(_df(ds) if df is None else df, ds.profile, features, k)
     best = next(s for s in res["k_scores"] if s["k"] == res["best_k"])
     _record(db, ds, "clustering", "", f"KMeans(k={res['best_k']})",
             {"silhouette": best["silhouette"], "davies_bouldin": best["davies_bouldin"]}, {})

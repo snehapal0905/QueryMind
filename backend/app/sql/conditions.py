@@ -46,7 +46,10 @@ def _nearest_column(q: str, start: int, end: int, numeric: list[str]) -> tuple[s
             return col, [(end, end + m.end())]
     before = list(re.finditer(r"[a-z0-9]+", q[:start]))[-4:]
     after = [m for m in re.finditer(r"[a-z0-9]+", q) if m.start() >= end][:3]
-    for window, nearest_last in ((before, True), (after, False)):
+    # "monthly charges for tenure above 12": what follows "for" is the condition, what stands before it is the measure.
+    cut = max((i for i, m in enumerate(before) if m.group() in {"for", "with", "where", "whose", "when", "if", "having"}), default=None)
+    clause = before[cut + 1:] if cut is not None else before
+    for window, nearest_last in ((clause, True), (before, True), (after, False)):
         best = None
         for order, col in enumerate(numeric):
             words = {stem(w) for w in col.lower().split("_") if len(w) > 2}

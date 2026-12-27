@@ -155,7 +155,7 @@ def test_a_file_called_data_does_not_take_over(client, retail):
     ("hi", "Hello"), ("kya kya kar sakte ho", "You can ask for"), ("p-value ka matlab kya hai", "no real difference"),
     ("what is a p-value?", "no real difference"), ("mujhe is data ke baare mein batao", "20,000 rows"),
     ("summarize the data", "20,000 rows"), ("which columns have missing values", "payment_method"),
-    ("delete this dataset", "Datasets page"), ("sales next month kitni hogi", "Forecast revenue for 2025-01"),
+    ("delete this dataset", "Datasets page"), ("sales next month kitni hogi", "Forecast for revenue in January 2025"),
 ])
 def test_everyday_talk(client, retail, text, part):
     assert part in [e for e in ask(client, text, retail) if e["type"] == "message"][-1]["text"]

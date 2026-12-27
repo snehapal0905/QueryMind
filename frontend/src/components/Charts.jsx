@@ -1,5 +1,5 @@
 import {
-  Area, Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer,
+  Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, Pie, PieChart, ReferenceLine, ResponsiveContainer,
   Scatter, ScatterChart, Tooltip, XAxis, YAxis,
 } from 'recharts'
 
@@ -97,7 +97,7 @@ export function ForecastChart({ title, data, yLabel }) {
         <YAxis {...AXIS} tickFormatter={compact} width={56} />
         <Tooltip formatter={(v, n) => [Array.isArray(v) ? `${full(v[0])} – ${full(v[1])}` : full(v), n]} />
         <Legend iconType="plainline" wrapperStyle={{ fontSize: 12 }} />
-        <Area dataKey="band" name="95% range" fill={SERIES[1]} fillOpacity={0.12} stroke="none" />
+        <Area dataKey="band" name="Likely range" fill={SERIES[1]} fillOpacity={0.12} stroke="none" />
         <Line dataKey="actual" name={`Actual ${yLabel}`} stroke={SERIES[0]} strokeWidth={2} dot={false} />
         <Line dataKey="forecast" name="Forecast" stroke={SERIES[1]} strokeWidth={2} strokeDasharray="6 4" dot={{ r: 4 }} />
       </ComposedChart>
@@ -124,6 +124,103 @@ export function ClusterScatter({ title, data }) {
   )
 }
 
+export function Histogram({ title, data, xLabel }) {
+  return (
+    <Frame title={title}>
+      <BarChart data={data} margin={{ left: 4, right: 8 }} barCategoryGap={1}>
+        {GRID}
+        <XAxis dataKey="x" {...AXIS} interval="preserveStartEnd" minTickGap={16} tickFormatter={(l) => String(l).split(' to ')[0]} />
+        <YAxis {...AXIS} {...steps(data)} tickFormatter={compact} width={56} />
+        <Tooltip formatter={(v) => [full(v), 'rows']} labelFormatter={(l) => `${xLabel}: ${l}`} cursor={{ fill: '#f8fafc' }} />
+        <Bar dataKey="y" fill={SERIES[0]} radius={[3, 3, 0, 0]} />
+      </BarChart>
+    </Frame>
+  )
+}
+
+export function PieShares({ title, data, yLabel }) {
+  const total = data.reduce((a, d) => a + d.y, 0)
+  return (
+    <Frame title={title} height={280}>
+      <PieChart>
+        <Pie data={data} dataKey="y" nameKey="x" outerRadius={90} stroke="#fff" strokeWidth={2} isAnimationActive={false}
+          label={({ percent, x, y, textAnchor }) => <text x={x} y={y} textAnchor={textAnchor} fontSize={12} fill="#334155">{pct(percent)}</text>}>
+          {data.map((d, i) => <Cell key={d.x} fill={SERIES[i]} />)}
+        </Pie>
+        <Tooltip formatter={(v, n) => [`${full(v)} (${pct(v / total)})`, `${n}, ${yLabel}`]} />
+        <Legend wrapperStyle={{ fontSize: 12 }} formatter={(v) => <span className="text-slate-600">{v}</span>} />
+      </PieChart>
+    </Frame>
+  )
+}
+
+export function PointsPlot({ title, data, trend, xLabel, yLabel }) {
+  return (
+    <Frame title={title} height={300}>
+      <ScatterChart margin={{ left: 4, right: 12, bottom: 16 }}>
+        <CartesianGrid stroke="#f1f5f9" />
+        <XAxis type="number" dataKey="x" name={xLabel} {...AXIS} tickFormatter={compact} domain={['auto', 'auto']} label={{ value: xLabel, position: 'insideBottom', offset: -8, fontSize: 11, fill: '#64748b' }} />
+        <YAxis type="number" dataKey="y" name={yLabel} {...AXIS} tickFormatter={compact} width={56} domain={['auto', 'auto']} />
+        <Tooltip formatter={(v, n) => [full(v), n]} cursor={{ strokeDasharray: '3 3' }} />
+        <Scatter data={data} fill={SERIES[0]} fillOpacity={0.45} isAnimationActive={false} />
+        {trend && <ReferenceLine segment={trend} stroke={SERIES[1]} strokeWidth={2} ifOverflow="hidden" />}
+      </ScatterChart>
+    </Frame>
+  )
+}
+
+// One row per group: whiskers, box, median, and a dot for each value outside the fences.
+export function BoxPlot({ title, data, yLabel }) {
+  const all = data.flatMap((b) => [b.low, b.high, ...b.outliers])
+  const low = Math.min(...all), span = Math.max(...all) - low || 1
+  const at = (v) => `${((v - low) / span) * 100}%`
+  return (
+    <div className="card p-4">
+      <div className="mb-3 text-sm font-semibold text-slate-700">{title}</div>
+      <div className="space-y-2">
+        {data.map((b) => (
+          <div key={b.x} className="flex items-center gap-3 rounded hover:bg-slate-50"
+            title={`${b.x}: median ${full(b.median)}, middle half ${full(b.q1)} to ${full(b.q3)}, whiskers ${full(b.low)} to ${full(b.high)}, ${full(b.outside)} outside, ${full(b.rows)} rows`}>
+            <div className="w-28 shrink-0 truncate text-right text-xs text-slate-600">{b.x}</div>
+            <div className="relative mx-2 h-8 flex-1">
+              <div className="absolute top-1/2 h-px bg-slate-400" style={{ left: at(b.low), width: `${((b.high - b.low) / span) * 100}%` }} />
+              {[b.low, b.high].map((v, i) => <div key={i} className="absolute top-2.5 h-3 w-px bg-slate-400" style={{ left: at(v) }} />)}
+              <div className="absolute top-1.5 h-5 rounded border" style={{ left: at(b.q1), width: `${((b.q3 - b.q1) / span) * 100}%`, background: '#d3e5fa', borderColor: SERIES[0] }} />
+              <div className="absolute top-1.5 h-5 w-0.5 -translate-x-1/2" style={{ left: at(b.median), background: SERIES[0] }} />
+              {b.outliers.map((v, i) => <div key={i} className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white" style={{ left: at(v), background: SERIES[1] }} />)}
+            </div>
+            <div className="w-16 shrink-0 text-xs tabular-nums text-slate-600">{compact(b.median)}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-1 flex gap-3 text-xs text-slate-500">
+        <div className="w-28 shrink-0" /><div className="mx-2 flex flex-1 justify-between tabular-nums"><span>{compact(low)}</span><span>{yLabel}</span><span>{compact(low + span)}</span></div><div className="w-16 shrink-0">median</div>
+      </div>
+    </div>
+  )
+}
+
+const mix = (from, to, t) => `rgb(${from.map((v, i) => Math.round(v + (to[i] - v) * t)).join(',')})`
+const diverging = (v) => (v == null ? '#fff' : mix([241, 245, 249], v < 0 ? [244, 114, 48] : [37, 125, 224], Math.min(1, Math.abs(v)) * 0.75))
+
+export function Heatmap({ title, labels, data }) {
+  const value = new Map(data.map((d) => [`${d.y}|${d.x}`, d.v]))
+  return (
+    <div className="card p-4">
+      <div className="mb-3 text-sm font-semibold text-slate-700">{title}</div>
+      <div className="overflow-x-auto">
+        <table className="border-separate text-xs" style={{ borderSpacing: 2 }}>
+          <thead><tr><th />{labels.map((l) => <th key={l} scope="col" className="max-w-20 break-words px-1 pb-1 align-bottom font-medium text-slate-600">{l.replaceAll('_', ' ')}</th>)}</tr></thead>
+          <tbody>{labels.map((a) => (
+            <tr key={a}><th scope="row" className="whitespace-nowrap pr-2 text-right font-medium text-slate-600">{a.replaceAll('_', ' ')}</th>
+              {labels.map((b) => { const v = value.get(`${a}|${b}`); return <td key={b} title={`${a} and ${b}: ${v ?? 'not enough rows'}`} className="h-9 min-w-14 rounded text-center tabular-nums text-slate-900" style={{ background: diverging(v) }}>{v == null ? '–' : v.toFixed(2)}</td> })}</tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 // Renders an agent chart spec ({type, title, data, x_label, y_label}).
 export function ChartFromSpec({ spec, bare }) {
   if (!spec?.data?.length) return null
@@ -134,6 +231,11 @@ export function ChartFromSpec({ spec, bare }) {
     case 'line': return <SimpleLine {...extra} title={spec.title} data={spec.data} yLabel={spec.y_label} />
     case 'forecast': return <ForecastChart title={spec.title} data={spec.data} yLabel={spec.y_label} />
     case 'scatter': return <ClusterScatter title={spec.title} data={spec.data} />
+    case 'histogram': return <Histogram title={spec.title} data={spec.data} xLabel={spec.x_label} />
+    case 'pie': return <PieShares title={spec.title} data={spec.data} yLabel={spec.y_label} />
+    case 'points': return <PointsPlot title={spec.title} data={spec.data} trend={spec.trend} xLabel={spec.x_label} yLabel={spec.y_label} />
+    case 'box': return <BoxPlot title={spec.title} data={spec.data} yLabel={spec.y_label} />
+    case 'heatmap': return <Heatmap title={spec.title} labels={spec.labels} data={spec.data} />
     case 'hbar': return <SimpleBar {...extra} title={spec.title} data={spec.data} xLabel={spec.x_label} yLabel={spec.y_label} horizontal />
     default: return <SimpleBar {...extra} title={spec.title} data={spec.data} xLabel={spec.x_label} yLabel={spec.y_label} />
   }
