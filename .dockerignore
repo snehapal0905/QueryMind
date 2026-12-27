@@ -4,4 +4,9 @@
 **/.pytest_cache
 backend/storage
 backend/.env
+**/.env
 .git
+promo
+docs
+eval
+backend/tests

@@ -3,7 +3,8 @@
 services:
   backend:
     build: { context: ., dockerfile: backend/Dockerfile }
-    env_file: { path: backend/.env, required: false }
+    restart: on-failure   # PostgreSQL may need a few seconds longer on its first start
+    env_file: [{ path: backend/.env, required: false }]
     environment:
       STORAGE_DIR: /data
       DATABASE_URL: ${DATABASE_URL:-}

@@ -36,6 +36,8 @@ Set `QDRANT_URL` to use a Qdrant server instead.
    and a small synonym expansion (`sales → revenue`, `leave → churn`).
 3. **Reciprocal Rank Fusion**: `score(d) = Σ 1 / (60 + rank_i(d))`. RRF needs no score
    calibration between cosine similarities and BM25 scores.
+4. **Schema links**: columns the question names in full, whose value it names, or that the metric it asks for uses, go first.
+   On an 80-column table RRF alone preferred look-alikes such as `region_manager`.
 
 ## 6. Grounded generation (`sql/generator.py`)
 The prompt contains the full compact schema, the retrieved metric definitions, the top
@@ -43,7 +45,4 @@ retrieved chunks and up to two similar past examples. The model must return JSON
 `{"sql", "explanation"}`. The SQL is never trusted: it goes through the validator.
 
 ## Measured results
-4. **Schema links**: columns the question names in full, whose value it names, or that the metric it asks for uses, go first.
-   On an 80-column table RRF alone preferred look-alikes such as `region_manager`.
-
 See [evaluation.md](evaluation.md) for the measurements, including the wide-table test.

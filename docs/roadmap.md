@@ -31,11 +31,11 @@
 | 24 | Conversation + execution history | ✅ |
 | 25 | Report export | ✅ |
 | 26 | Evaluate SQL, RAG, ML | ✅ `docs/evaluation.md` |
-| 27 | Deploy | ⏳ `Dockerfile` + `render.yaml` written; image build not yet tested, and the Render deploy is still to do |
+| 27 | Deploy | ⏳ `Dockerfile` and `docker-compose.yml` built and tested (sign-up, questions, restart, PostgreSQL, 512 MB), and CI repeats it; the Render deploy is still to do |
 | 28 | README, demo video | ⏳ README done; record the demo video |
 
 ## Next ideas
 * Connect a key and publish `--llm` evaluation numbers next to the rule-based ones.
 * Run the harness on Kaggle Telco Churn / Credit Card Fraud and report real-data results.
-* Payments for the student and pro plans; confirming email addresses; Qdrant server in production.
+* Payments for the student and pro plans; Qdrant server in production.
 * A small embedding fine-tune. (Cross-encoder re-ranking was replaced by schema links, which fixed the wide-table test.)

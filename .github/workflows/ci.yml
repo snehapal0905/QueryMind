@@ -6,6 +6,26 @@ on:
 permissions:
   contents: read
 jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose --profile postgres config --quiet
+      - run: docker build -t querymind .
+      - name: Answer a question inside 512 MB
+        run: |
+          docker run -d --name qm --memory 512m --memory-swap 512m -p 8000:8000 -e EMBEDDING_BACKEND=hashing -e LLM_PROVIDER=none querymind
+          for i in $(seq 1 40); do curl -sf localhost:8000/api/health && break; sleep 2; done
+          curl -sf localhost:8000/ | grep -q QueryMind
+          curl -sf -X POST localhost:8000/api/datasets/samples/retail_sales.csv > /dev/null
+          for i in 1 2 3; do
+            curl -sf localhost:8000/api/autopilot/message -H 'Content-Type: application/json' -d '{"text":"what drives revenue","model":"builtin"}' > /dev/null
+          done
+          curl -sf localhost:8000/api/autopilot/message -H 'Content-Type: application/json' \
+            -d '{"text":"which region has the second highest sales","model":"builtin"}' | tee answer.txt | grep -q "region = South"
+          test "$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}}' qm)" = "true false"
+      - if: failure()
+        run: docker logs qm; cat answer.txt
   test:
     strategy:
       fail-fast: false
