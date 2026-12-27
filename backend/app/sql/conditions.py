@@ -30,7 +30,7 @@ _RELATIVE = re.compile(r"\b(?:last|past|previous)\s+(?:(\d+)\s+)?(day|week|month
 _MONTH = "(" + "|".join(_MONTHS) + r")[a-z]*"
 _D = r"(\d{1,2})(?:st|nd|rd|th)?"
 _YEAR = r"((?:19|20)\d\d)"
-ISO = re.compile(r"\b(?:(since|after|before|until|till|on)\s+)?((?:19|20)\d\d-\d\d-\d\d)\b")
+ISO = re.compile(r"\b(?:(since|after|before|until|till|on|from)\s+)?((?:19|20)\d\d-\d\d-\d\d)\b")
 DAY_ONLY = re.compile(rf"\b(?:{_D}\s+(?:of\s+)?{_MONTH}|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+{_D})\b(?!\s*%)", re.I)
 
 
@@ -159,6 +159,10 @@ def _period_bounds(part: str | None, year: int) -> tuple[date, date]:
     return date(year, first, 1), date(year + (last > 12), (last - 1) % 12 + 1, 1)
 
 
+_PART_NAME = r"\bq[1-4]\b|\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b"
+_BARE_MONTH = re.compile(rf"\b(?:in|during|for|of|every|each|from|between|compare)\s+(?:the\s+month\s+of\s+)?(?:{_PART_NAME})(?!\s*\d)(?:\s*(?:,|and|to|till|until|versus|vs|or|-)\s*(?:in\s+)?(?:{_PART_NAME})(?!\s*\d))*")
+
+
 def _real(day: str) -> bool:
     try:
         return bool(date.fromisoformat(day))
@@ -177,20 +181,20 @@ def date_conditions(q: str, table: str, dates: list[str]) -> tuple[str, list[str
     single = list(ISO.finditer(q))
     if single:
         found = [(m[1], date.fromisoformat(m[2])) for m in single if _real(m[2])]
-        joined = len(found) == 2 and len(single) == 2 and (re.search(r"\b(?:between|from)\s+$", q[:single[0].start()]) or re.fullmatch(r"\s*(?:to|till|until|through|-)\s*", q[single[0].end():single[1].start()])
+        joined = len(found) == 2 and len(single) == 2 and ((single[0][1] == "from" or re.search(r"\bbetween\s+$", q[:single[0].start()])) or re.fullmatch(r"\s*(?:to|till|until|through|-)\s*", q[single[0].end():single[1].start()])
                                                            or single[1][1] in {"until", "till"} and not q[single[0].end():single[1].start()].strip())
         one = timedelta(1)
         if joined:
             a, b = sorted(d for _, d in found)
             where.append(f"({col} >= DATE '{a}' AND {col} < DATE '{b + one}')")
         else:
-            edge = {"since": ">= DATE '{0}'", "after": ">= DATE '{1}'", "before": "< DATE '{0}'", "until": "< DATE '{1}'", "till": "< DATE '{1}'"}
+            edge = {"since": ">= DATE '{0}'", "from": ">= DATE '{0}'", "after": ">= DATE '{1}'", "before": "< DATE '{0}'", "until": "< DATE '{1}'", "till": "< DATE '{1}'"}
             where += [f"{col} {edge[w].format(d, d + one)}" for w, d in found if w in edge]
             on = [f"({col} >= DATE '{d}' AND {col} < DATE '{d + one}')" for d in sorted({d for w, d in found if w not in edge})]
             where += [on[0] if len(on) == 1 else f"({' OR '.join(on)})"] if on else []
         for m in single:
             q = blank(q, *m.span())
-        if not joined and sum(w not in {"since", "after", "before", "until", "till"} for w, _ in found) > 1:
+        if not joined and sum(w not in {"since", "from", "after", "before", "until", "till"} for w, _ in found) > 1:
             return q, where, True, []
         periods = list(_PERIOD.finditer(q))
     # "from march 2024 to may 2024", "between 2022 and 2024", "jan 2024 to mar 2024"; not "orders from West in 2023 and 2024"
@@ -215,13 +219,25 @@ def date_conditions(q: str, table: str, dates: list[str]) -> tuple[str, list[str
         spans = [(min(p[0] for p in plain), max(p[1] for p in plain))] if is_range else sorted(set(plain))
         parts = [f"({col} >= DATE '{a}' AND {col} < DATE '{b}')" for a, b in spans]
         where.append(parts[0] if len(parts) == 1 else f"({' OR '.join(parts)})")
-    notes = []
+    notes, two_months = [], False
+    if m := _BARE_MONTH.search(q):  # "in march", with no year: march of every year
+        words = re.findall(_PART_NAME, m[0])
+        numbers = [int(w[1]) if w[0] == "q" else _MONTHS.index(w[:3]) + 1 for w in words]
+        unit = "QUARTER" if words[0][0] == "q" else "MONTH"
+        if len({w[0] == "q" for w in words}) == 1:
+            if len(numbers) == 2 and re.search(r"\b(?:to|till|until)\b|-|\bbetween\b", m[0]):
+                a, b = numbers
+                where.append(f"{unit}({col}) BETWEEN {a} AND {b}" if a <= b else f"({unit}({col}) >= {a} OR {unit}({col}) <= {b})")
+            else:
+                where.append(f"{unit}({col}) = {numbers[0]}" if len(numbers) == 1 else f"{unit}({col}) IN ({', '.join(map(str, sorted(numbers)))})")
+                two_months = len(numbers) > 1 and bool(re.search(r"\b(?:compar\w*|versus|vs|than|differ\w*)\b", q))
+            q = blank(q, *m.span())
     if relative:
         n, unit = int(relative.group(1) or 1), relative.group(2)
         where.append(f"{col} > (SELECT MAX({col}) FROM {table}) - INTERVAL {n} {unit.upper()}")
         notes.append(f"\"{relative.group(0)}\" is counted back from the latest date in the data, not from today.")
         q = blank(q, *relative.span())
-    return q, where, len(plain) > 1 and split, notes
+    return q, where, len(plain) > 1 and split or two_months, notes
 
 
 def flag_condition(q: str, column: str, positive: str, words: str) -> str | None:

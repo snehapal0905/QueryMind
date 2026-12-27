@@ -367,9 +367,10 @@ WHY = re.compile(r"\b(why|explain|what caused|what drove|reason)\b.*\b(fall|fell
 
 def parse(question: str, table: str, columns: list[dict]) -> dict | None:
     """"Why did revenue fall in June 2024?" -> arguments for `explain`. None when it is not such a question."""
+    from app.sql.conditions import iso_dates
     if not WHY.search(question):
         return None
-    q = question.lower().replace("_", " ")
+    q = iso_dates(question).lower().replace("_", " ")
     options = measures(table, columns)
     hit = [(q.find(w), len(w), k) for k in options for w in {k.replace("_", " "), k.replace("_", " ").removesuffix(" rate"),
            k.replace("_", " ").removeprefix("average ")} if re.search(rf"\b{re.escape(w)}\b", q)]

@@ -29,6 +29,7 @@ def days(a, b, what=COUNT, extra=""):
     ("revenue from 5 march to 12 march 2024", days("2024-03-05", "2024-03-12", REV)),
     ("revenue from 5-12 march 2024", days("2024-03-05", "2024-03-12", REV)),
     ("revenue from 2024-03-05 to 2024-03-12", days("2024-03-05", "2024-03-12", REV)),
+    ("how many orders from 5 march 2024", "SELECT COUNT(*) FROM t WHERE order_date >= '2024-03-05'"),
     ("how many orders since 5 march 2024", "SELECT COUNT(*) FROM t WHERE order_date >= '2024-03-05'"),
     ("how many orders after 5 march 2024", "SELECT COUNT(*) FROM t WHERE order_date >= '2024-03-06'"),
     ("how many orders before 5 march 2024", "SELECT COUNT(*) FROM t WHERE order_date < '2024-03-05'"),
@@ -50,6 +51,32 @@ def test_a_day_without_a_year(ask):  # noqa: F811
     one = SHOP[SHOP.order_date.dt.year == 2024]
     out = rule_based_sql("orders on 5 march", "t", profile_dataframe(one))
     assert "2024-03-05" in out["sql"] and not out["notes"]
+
+
+@pytest.mark.parametrize("question, gold, warned", [
+    ("revenue in march", f"SELECT {REV} FROM t WHERE month(order_date) = 3", True),
+    ("how many orders in december and january", "SELECT COUNT(*) FROM t WHERE month(order_date) IN (1, 12)", True),
+    ("revenue in q1", f"SELECT {REV} FROM t WHERE quarter(order_date) = 1", True),
+    ("revenue from march to may", f"SELECT {REV} FROM t WHERE month(order_date) BETWEEN 3 AND 5", True),
+    ("revenue in march by year", f"SELECT date_trunc('year', order_date), {REV} FROM t WHERE month(order_date) = 3 GROUP BY 1", False),
+    ("revenue in march for 2024", f"SELECT {REV} FROM t WHERE date_trunc('month', order_date) = '2024-03-01'", False),
+    ("compare march and april revenue", f"SELECT date_trunc('month', order_date), {REV} FROM t WHERE month(order_date) IN (3, 4) GROUP BY 1", False),
+    ("orders by region in june", "SELECT region, COUNT(*) FROM t WHERE month(order_date) = 6 GROUP BY 1", True),
+])
+def test_a_month_without_a_year(ask, question, gold, warned):  # noqa: F811
+    rows, out = ask(question)
+    assert same(rows, ask.sql(gold)), (out["sql"], rows[:3], ask.sql(gold)[:3])
+    assert bool(out["notes"]) == warned and all("2023" in n for n in out["notes"]), out["notes"]
+
+
+def test_may_is_also_a_verb(ask):  # noqa: F811
+    assert "MONTH(" not in ask("what may be the total revenue")[1]["sql"]
+
+
+def test_why_on_a_day():
+    from app.ml.change import parse
+    cols = profile_dataframe(SHOP)["column_profiles"]
+    assert parse("why did revenue drop on 5 march 2024", "t", cols)["b"] == "2024-03-05"
 
 
 def test_days_that_do_not_exist_or_are_not_covered(ask):  # noqa: F811

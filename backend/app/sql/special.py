@@ -168,7 +168,7 @@ def outside(q: str, date_col: dict | None) -> str:
     first, last = str(date_col["min"])[:10], str(date_col["max"])[:10]
     missing = [m[0].strip() for m in _PERIOD.finditer(q) if not m[1]
                and (str(_period_bounds(m[2], int(m[3]))[0]) > last or str(_period_bounds(m[2], int(m[3]))[1]) <= first)]
-    missing += [m[2] for m in ISO.finditer(q) if m[1] not in {"since", "after", "before", "until", "till"} and not first <= m[2] <= last]
+    missing += [m[2] for m in ISO.finditer(q) if m[1] not in {"since", "from", "after", "before", "until", "till"} and not first <= m[2] <= last]
     return f"This data covers {first} to {last}, so it has nothing for {' or '.join(missing)}." if missing else ""
 
 

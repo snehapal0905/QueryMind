@@ -446,6 +446,10 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         grain = None if not re.search(r"\bby\b", q) else grain
     if split_by:
         grain = grain if re.search(r"\b(?:by|per|each|every)\s+(?:day|week|month|quarter|year)\b|\b(?:daily|weekly|monthly|yearly)\b", q) else None
+    if not grain and not many_periods and dates and (bare := next((w for w in date_where if re.search(r"\b(?:MONTH|QUARTER)\(", w)), "")) and not any("DATE '" in w for w in date_where):
+        span = next(c for c in cols if c["name"] == dates[0])
+        if span.get("min") and str(span["min"])[:4] != str(span["max"])[:4]:
+            notes.append(f"You named no year, so this adds up that {'quarter' if 'QUARTER' in bare else 'time of year'} in every year of the data ({str(span['min'])[:4]} to {str(span['max'])[:4]}).")
     if many_periods and not grain and not versus and ISO.search(asked):
         grain = "day"  # "on 5 march 2024 and 7 march 2024"
     if many_periods and not grain and not versus:
