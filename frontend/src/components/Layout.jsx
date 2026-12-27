@@ -1,6 +1,7 @@
 import { Activity, BookOpen, Bot, Boxes, Brain, Database, FlaskConical, GraduationCap, LayoutDashboard, LayoutGrid, MessageSquareText, Plug, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
+import { ConfirmBanner } from './ConfirmEmail'
 import { useAccount } from '../hooks/useAccount'
 import { useDatasets } from '../hooks/useDatasets'
 import { api } from '../services/api'
@@ -81,7 +82,7 @@ export default function Layout() {
           </div>
           <div className="mt-2"><DatasetPicker /></div>
         </div>
-        <div className="mx-auto max-w-7xl p-4 md:p-8"><Outlet /></div>
+        <div className="mx-auto max-w-7xl p-4 md:p-8"><ConfirmBanner /><Outlet /></div>
       </main>
     </div>
   )

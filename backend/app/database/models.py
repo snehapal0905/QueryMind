@@ -29,6 +29,7 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(80), default="", server_default="")
     password_hash: Mapped[str] = mapped_column(String(300), default="", server_default="")
     plan: Mapped[str] = mapped_column(String(20), default="free", server_default="free")
+    confirmed: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # 0: the address was not proven yet
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

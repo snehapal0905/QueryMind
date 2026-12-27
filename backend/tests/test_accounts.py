@@ -141,7 +141,7 @@ def test_reset_link_works_once_and_signs_out_everywhere(two, monkeypatch):
 
     from app.main import app
     sent = []
-    monkeypatch.setattr(accounts, "_send", lambda to, subject, text: sent.append(text))
+    monkeypatch.setattr(accounts, "_send", lambda to, subject, text: "/reset" in text and sent.append(text))
     for k, v in (("smtp_host", "x"), ("mail_from", "x@x.co"), ("public_url", "https://qm.example")):
         object.__setattr__(settings, k, v)
     try:
@@ -161,6 +161,47 @@ def test_reset_link_works_once_and_signs_out_everywhere(two, monkeypatch):
         assert c.post("/api/auth/reset", json={"token": token, "password": "a brand new password"}).status_code == 200
         assert c.get("/api/datasets").status_code == 401
         assert c.post("/api/auth/reset", json={"token": token, "password": "another new password"}).status_code == 400
+    finally:
+        for k in ("smtp_host", "mail_from", "public_url"):
+            object.__setattr__(settings, k, "")
+
+
+def test_confirming_the_address_gives_the_full_allowance(two, monkeypatch):
+    import re
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    sent = []
+    monkeypatch.setattr(accounts, "_send", lambda to, subject, text: sent.append(text))
+    accounts.new_accounts.seen.clear()
+    for k, v in (("smtp_host", "x"), ("mail_from", "x@x.co"), ("public_url", "https://qm.example")):
+        object.__setattr__(settings, k, v)
+
+    def token(n):
+        for _ in range(100):
+            if len(sent) >= n:
+                break
+            time.sleep(0.02)
+        assert len(sent) == n
+        return re.search(r"https://qm\.example/confirm\?token=(\S+)", sent[-1])[1]
+    try:
+        c = TestClient(app, base_url="https://testserver")
+        c.post("/api/auth/signup", json={"email": "new@example.com", "password": PASSWORD})
+        me = lambda: c.get("/api/auth/me").json()["user"]  # noqa: E731
+        assert me()["confirmed"] is False and me()["limits"]["messages"] == 10
+        assert c.post("/api/datasets/samples/customer_churn.csv").status_code == 200
+        assert "Confirm your email" in c.post("/api/datasets/samples/customer_churn.csv").json()["detail"]
+        first = token(1)
+        assert c.post("/api/auth/confirm/resend").status_code == 200
+        second = token(2)
+        assert c.post("/api/auth/confirm", json={"token": first}).status_code == 400  # only the newest link works
+        assert c.post("/api/auth/reset", json={"token": second, "password": "a brand new password"}).status_code == 400  # not a reset link
+        assert TestClient(app).post("/api/auth/confirm", json={"token": second}).status_code == 200  # opened on another device
+        assert me()["confirmed"] is True and me()["limits"]["messages"] == accounts.PLANS["free"]["messages"]
+        assert c.post("/api/auth/confirm", json={"token": second}).status_code == 400
+        assert TestClient(app).post("/api/auth/confirm/resend").status_code == 401
     finally:
         for k in ("smtp_host", "mail_from", "public_url"):
             object.__setattr__(settings, k, "")

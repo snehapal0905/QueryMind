@@ -1,5 +1,6 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
+import { ConfirmPage, confirmToken } from './components/ConfirmEmail'
 import { ErrorBox, Spinner } from './components/ui'
 import { AccountProvider, useAccount } from './hooks/useAccount'
 import { DatasetProvider } from './hooks/useDatasets'
@@ -26,6 +27,7 @@ function Gate() {
   const { me, prefs, error, refresh } = useAccount()
   if (!me) return (
     <div className="mx-auto max-w-md space-y-4 p-10">{error ? <><ErrorBox error="QueryMind is not answering. Check that it is running, then try again." /><button className="btn-primary" onClick={refresh}>Try again</button></> : <Spinner label="Opening QueryMind…" />}</div>)
+  if (me.accounts && confirmToken()) return <ConfirmPage token={confirmToken()} />
   if (me.accounts && !me.user) return <SignIn />
   if (!prefs?.ready) return <Welcome />
   return (

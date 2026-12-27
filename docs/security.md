@@ -52,6 +52,9 @@ when you work with files from people you do not know.
 | Runaway cost | daily limits per plan for questions and trainings, and caps on datasets, file size and saved files |
 | Leaving | "Delete my account" removes the account's rows and files |
 
-Known limits: email addresses are not confirmed; there is no two-step sign-in and no payment system (plans are set with
+Where mail is set up, a new account must confirm its address through a mailed link; until then it has a smaller allowance
+(1 dataset, 10 questions and 1 training a day). Without mail, addresses are not confirmed.
+
+Known limits: there is no two-step sign-in and no payment system (plans are set with
 `querymind user plan EMAIL PLAN`). SQLite and the local Qdrant files suit one server process: use PostgreSQL and a
 Qdrant server for more. No outside security test has been done. Get one before you store sensitive customer data.

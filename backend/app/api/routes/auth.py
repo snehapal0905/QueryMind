@@ -31,6 +31,10 @@ class Reset(BaseModel):
     password: str = Field(max_length=300)
 
 
+class Token(BaseModel):
+    token: str = Field(max_length=200)
+
+
 class ChangePassword(BaseModel):
     current: str = Field(max_length=300)
     new: str = Field(max_length=300)
@@ -110,6 +114,19 @@ def forgot(body: Forgot, request: Request, db: Session = Depends(get_db)) -> dic
 @router.post("/auth/reset", dependencies=[Depends(_on)])
 def reset(body: Reset, db: Session = Depends(get_db)) -> dict:
     _try(accounts.reset, db, body.token, body.password)
+    return {"ok": True}
+
+
+@router.post("/auth/confirm", dependencies=[Depends(_on)])
+def confirm(body: Token, db: Session = Depends(get_db)) -> dict:
+    """Called by the page the link opens, not by the link itself: mail scanners open links and would use it up."""
+    _try(accounts.confirm, db, body.token)
+    return {"ok": True}
+
+
+@router.post("/auth/confirm/resend", dependencies=[Depends(_on)])
+def resend(request: Request, db: Session = Depends(get_db)) -> dict:
+    _try(accounts.resend_confirmation, db, _user(request, db))
     return {"ok": True}
 
 

@@ -33,6 +33,9 @@ PLANS = {
     "pro": {"label": "Pro", "datasets": 400, "upload_mb": 200, "messages": 2000, "trainings": 300},
 }
 
+# Until the address is confirmed, so that made-up addresses are not worth the trouble. Used only where mail can be sent.
+UNCONFIRMED = {"datasets": 1, "messages": 10, "trainings": 1}
+
 
 class AuthError(ValueError):
     pass
@@ -102,7 +105,7 @@ class RateLimit:
 
 
 tries_account, tries_address = RateLimit(8, 900), RateLimit(60, 900)
-new_accounts, resets = RateLimit(10, 3600), RateLimit(5, 3600)
+new_accounts, resets, confirms = RateLimit(10, 3600), RateLimit(5, 3600), RateLimit(5, 3600)
 
 
 # ------------------------------------------------------------------ sign up, in, out
@@ -127,13 +130,16 @@ def sign_up(db: Session, email: str, password: str, name: str, address: str) -> 
     _check_password(password, email)
     if not new_accounts.hit(address):
         raise AuthError("Too many new accounts from this network. Try again in an hour.")
-    user = User(email=email, name=name.strip()[:80], password_hash=hash_password(password), plan="free")
+    user = User(email=email, name=name.strip()[:80], password_hash=hash_password(password), plan="free",
+                confirmed=0 if settings.can_mail else 1)
     db.add(user)
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise AuthError("There is already an account with this email. Sign in instead.") from exc
+    if not user.confirmed:
+        _mail_confirmation(db, user)
     return user, _issue(db, user, "session", timedelta(days=SESSION_DAYS))
 
 
@@ -145,6 +151,34 @@ def sign_in(db: Session, email: str, password: str, address: str) -> tuple[User,
     if not _matches(password, user.password_hash if user and user.password_hash else _NOBODY) or user is None:
         raise AuthError("Email or password is wrong.")
     return user, _issue(db, user, "session", timedelta(days=SESSION_DAYS))
+
+
+def _mail_confirmation(db: Session, user: User) -> None:
+    db.execute(delete(AuthToken).where(AuthToken.user_id == user.id, AuthToken.kind == "confirm"))  # only the newest link works
+    link = f"{settings.public_url}/confirm?token={_issue(db, user, 'confirm', timedelta(days=3))}"
+    threading.Thread(target=_send, daemon=True, args=(
+        user.email, "Confirm your email for QueryMind",
+        f"Open this link within three days to confirm your address and get your full allowance:\n\n{link}\n\n"
+        "If you did not create an account, ignore this message.")).start()
+
+
+def resend_confirmation(db: Session, user: User) -> None:
+    if user.confirmed:
+        return
+    if not settings.can_mail:
+        raise AuthError("This site cannot send email right now.")
+    if not confirms.hit(str(user.id)):
+        raise AuthError("Too many requests. Try again in an hour.")
+    _mail_confirmation(db, user)
+
+
+def confirm(db: Session, token: str) -> None:
+    user = _holder(db, token, "confirm")
+    if user is None:
+        raise AuthError("This link has expired or was already used. Sign in and ask for a new one.")
+    user.confirmed = 1
+    db.execute(delete(AuthToken).where(AuthToken.user_id == user.id, AuthToken.kind == "confirm"))
+    db.commit()
 
 
 def current(db: Session, token: str | None) -> User | None:
@@ -183,6 +217,7 @@ def reset(db: Session, token: str, password: str) -> None:
     user = _holder(db, token, "reset")
     if user is None:
         raise AuthError("This link has expired or was already used. Ask for a new one.")
+    user.confirmed = 1  # the link was read in that mailbox
     set_password(db, user, password)
 
 
@@ -208,8 +243,19 @@ def plan(db: Session) -> dict | None:
     who = tenancy.owner()
     if not settings.accounts or who is None:
         return None
-    user = db.get(User, who)
-    return PLANS.get(user.plan if user else "free", PLANS["free"])
+    return _limits(db.get(User, who))
+
+
+def _limits(user: User | None) -> dict:
+    limits = PLANS.get(user.plan if user else "free", PLANS["free"])
+    if user is None or user.confirmed or not settings.can_mail:
+        return limits
+    return {**limits, **{k: min(v, limits[k]) for k, v in UNCONFIRMED.items()}}
+
+
+def _hint(db: Session) -> str:
+    user = db.get(User, tenancy.owner())
+    return " Confirm your email address to get the full allowance." if user and not user.confirmed and settings.can_mail else ""
 
 
 def spend(db: Session, kind: str) -> None:
@@ -234,7 +280,7 @@ def spend(db: Session, kind: str) -> None:
                     return
         db.rollback()
         what = {"messages": "questions", "trainings": "model trainings"}[kind]
-        raise LimitReached(f"You have used today's {limits[kind]} {what} on the {limits['label']} plan. They renew at midnight UTC.")
+        raise LimitReached(f"You have used today's {limits[kind]} {what} on the {limits['label']} plan. They renew at midnight UTC.{_hint(db)}")
     db.commit()
 
 
@@ -245,13 +291,14 @@ def check_upload(db: Session, size: int) -> None:
     if size > limits["upload_mb"] * 1024 * 1024:
         raise LimitReached(f"The {limits['label']} plan allows files up to {limits['upload_mb']} MB.")
     if db.scalar(select(func.count()).select_from(Dataset)) >= limits["datasets"]:
-        raise LimitReached(f"The {limits['label']} plan holds {limits['datasets']} datasets. Delete one to add another.")
+        raise LimitReached(f"The {limits['label']} plan holds {limits['datasets']} datasets. Delete one to add another.{_hint(db)}")
 
 
 def status(db: Session, user: User) -> dict:
-    limits = PLANS.get(user.plan, PLANS["free"])
+    limits = _limits(user)
     used = {u.kind: u.count for u in db.scalars(select(Usage).where(Usage.day == f"{_now():%Y-%m-%d}"))}
     return {"email": user.email, "name": user.name, "plan": user.plan, "limits": limits,
+            "confirmed": bool(user.confirmed) or not settings.can_mail,
             "used": {"datasets": db.scalar(select(func.count()).select_from(Dataset)), "messages": used.get("messages", 0),
                      "trainings": used.get("trainings", 0)}}
 
