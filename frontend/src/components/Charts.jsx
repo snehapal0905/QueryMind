@@ -82,6 +82,26 @@ export function SimpleLine({ title, data, yLabel, percent, bare }) {
   )
 }
 
+// One line, or one bar colour, per series. Rows look like {x, "2023": 5, "2024": 7}.
+export function MultiSeries({ title, data, series, xLabel, yLabel, percent, bare, lines }) {
+  const all = data.flatMap((d) => series.map((s) => ({ y: d[s] })))
+  const tick = percent ? pct : compact, value = percent ? pct : full
+  return (
+    <Frame title={title} bare={bare} height={300}>
+      <ComposedChart data={data} margin={{ left: 4, right: 8 }} barCategoryGap="20%" barGap={2}>
+        {GRID}
+        <XAxis dataKey="x" {...AXIS} {...(lines ? { minTickGap: 24 } : { interval: data.length > 10 ? 'preserveStartEnd' : 0 })} />
+        <YAxis {...AXIS} {...steps(all)} tickFormatter={tick} width={56} />
+        <Tooltip formatter={(v, n) => [value(v), n]} labelFormatter={(l) => `${xLabel}: ${l} (${String(yLabel).replaceAll('_', ' ')})`} cursor={lines ? undefined : { fill: '#f8fafc' }} />
+        <Legend itemSorter={null} iconType={lines ? 'plainline' : 'square'} wrapperStyle={{ fontSize: 12 }} formatter={(v) => <span className="text-slate-600">{v}</span>} />
+        {series.map((s, i) => lines
+          ? <Line key={s} dataKey={(d) => d[s]} name={s} stroke={SERIES[i]} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
+          : <Bar key={s} dataKey={(d) => d[s]} name={s} fill={SERIES[i]} radius={[4, 4, 0, 0]} maxBarSize={36} />)}
+      </ComposedChart>
+    </Frame>
+  )
+}
+
 export function ForecastChart({ title, data, yLabel }) {
   // Join history and forecast so the dashed line starts at the last actual point.
   const lastActual = [...data].reverse().find((d) => d.actual != null)
@@ -229,6 +249,8 @@ export function ChartFromSpec({ spec, bare }) {
   const extra = { percent: spec.percent ?? share, bare }
   switch (spec.type) {
     case 'line': return <SimpleLine {...extra} title={spec.title} data={spec.data} yLabel={spec.y_label} />
+    case 'lines':
+    case 'bars': return <MultiSeries {...extra} percent={/_rate$/.test(spec.y_label)} title={spec.title} data={spec.data} series={spec.series} xLabel={spec.x_label} yLabel={spec.y_label} lines={spec.type === 'lines'} />
     case 'forecast': return <ForecastChart title={spec.title} data={spec.data} yLabel={spec.y_label} />
     case 'scatter': return <ClusterScatter title={spec.title} data={spec.data} />
     case 'histogram': return <Histogram title={spec.title} data={spec.data} xLabel={spec.x_label} />

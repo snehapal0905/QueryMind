@@ -22,6 +22,7 @@ from app.rag.embeddings import tokenize
 from app.sql.conditions import _PERIOD, date_conditions, flag_condition, numeric_conditions, value_conditions
 from app.sql.conditions import stem as _stem
 from app.sql import special
+from app.sql.compare import WEEKEND_OR_NOT, absent_sql, part_of_period, side_by_side_sql, top_share_sql
 from app.sql.grouped import asks_top_each, spread_sql, top_each_sql
 from app.sql.trends import trend_sql
 from app.sql.phrasing import adapt, fix_spelling, not_understood, spelling_note, vocabulary
@@ -200,6 +201,12 @@ def _part_of(q: str, value_where: list[str], cols: list[dict]) -> str | None:
 
 
 def rule_based_sql(question: str, table: str, profile: dict) -> dict:
+    plain, simple = adapt(question, profile), lambda q: rule_based_sql(q, table, profile)
+    if found := side_by_side_sql(plain, profile, simple, "revenue" in {m["name"] for m in infer_metrics(table, profile["column_profiles"])}) or top_share_sql(plain, simple):
+        return found
+    cols = profile["column_profiles"]
+    if found := absent_sql(plain, profile, column_roles(cols), {m["name"]: m["sql"] for m in infer_metrics(table, cols)}, table):
+        return found
     if trend := trend_sql(adapt(question, profile), profile, lambda q: rule_based_sql(q, table, profile)):
         return trend
     said, again = adapt(question, profile), lambda q: rule_based_sql(q, table, profile)
@@ -278,13 +285,19 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     num_where += [worth] if worth else []
     if gap := special.outside(q, next((c for c in cols if c["name"] in dates[:1]), None)):
         notes.append(gap)
+    q, part_where, part_note = part_of_period(q, dates)
+    notes += [part_note] if part_note else []
     versus = special.two_periods(q, dates) if special.MORE_BY.search(asked) else []
     by_weekday = bool(dates and special.WEEKDAY.search(q))
     if by_weekday:
         q = special.WEEKDAY.sub(" ", q)
+    day_type = bool(dates) and WEEKEND_OR_NOT.search(q)
+    if day_type:
+        q = WEEKEND_OR_NOT.sub(" ", q)
     q, weekend_where = special.weekend(q, dates)
     num_where += weekend_where
     q, date_where, many_periods, date_notes = date_conditions(q, table, dates)
+    date_where = part_where + date_where
     notes += date_notes + ([unsupported] if unsupported else [])
     if spelling:
         notes.append(spelling_note(spelling))
@@ -351,9 +364,14 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         measure, alias = f"SUM({quantity}) * 1.0 / COUNT(DISTINCT {roles['order']})", f"avg_{quantity}_per_order"
     elif re.search(r"(average|avg|mean|typical) (order|transaction|basket) (value|size|amount|worth)|\baov\b", q) and "average_order_value" in metrics:
         measure, alias = metrics["average_order_value"], "avg_order_value"
+    elif "revenue" in metrics and re.search(r"\bmedian (?:order|transaction|basket|sale|purchase)s?(?: (?:value|size|amount|worth))?\b", q) \
+            and next((c.get("unique", 0) for c in cols if c["name"] == roles.get("order")), 0) >= profile["rows"]:
+        measure, alias = "MEDIAN" + metrics["revenue"][3:], "median_order_value"
     elif re.search(r"revenue|sales|money|income|earn|turnover|\bspend|\bhow much\b.*\b(sell|sold|make|made)\b", q) and "revenue" in metrics:
         measure, alias = metrics["revenue"], "revenue"
-        if re.search(r"\b(average|avg|mean)\b", q):
+        if re.search(r"\bmedian\b", q):
+            measure, alias = "MEDIAN" + metrics["revenue"][3:], "median_revenue"
+        elif re.search(r"\b(average|avg|mean)\b", q):
             if any(re.search(rf"\b{k}\b", q) for k in TIME_GRAINS):
                 notes.append("This shows total revenue for each period, not an average.")
             else:
@@ -431,7 +449,7 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     if many_periods and not grain and not versus:
         parts = [m[2] for m in _PERIOD.finditer(asked)]  # "compare 2023 and 2024", "q1 2024 vs q2 2024", "march and april 2024"
         grain = "year" if None in parts else "quarter" if parts and all(re.fullmatch(r"q[1-4]", p) for p in parts) else "month"
-    if not group_dims and not (grain and dates) and not (by_weekday or versus or single_order or per_order or each_customer):
+    if not group_dims and not (grain and dates) and not (by_weekday or day_type or versus or single_order or per_order or each_customer):
         entity = _entity_column(q, cols)
         if entity and entity[0] != rate_col:
             group_dims = [entity[0]]
@@ -447,6 +465,9 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     if by_weekday:
         select.append(f"dayname({dates[0]}) AS weekday")
         group_by.append("1")
+    if day_type:
+        select.append(f"CASE WHEN dayofweek({dates[0]}) IN (0, 6) THEN 'Weekend' ELSE 'Weekday' END AS day_type")
+        group_by.append(str(len(select)))
     for d in group_dims[:2]:
         select.append(d)
         group_by.append(d)
@@ -469,9 +490,13 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     if versus and not alias.endswith("_rate") and raw_measure.count("(") and re.match(r"(SUM|AVG|COUNT|MIN|MAX)\(", raw_measure):
         a, b = (f"{raw_measure} FILTER (WHERE {cond})" for _, cond in versus)
         where = value_where + flag_where + num_where + ([] if "DATE" in versus[0][1] else date_where)
-        return {"sql": f"SELECT ROUND({a}, 2) AS {alias}_{versus[0][0]}, ROUND({b}, 2) AS {alias}_{versus[1][0]}, "
-                       f"ROUND({a} - {b}, 2) AS difference\nFROM {table}" + (f"\nWHERE {' AND '.join(where)}" if where else ""),
-                "explanation": f"Computes {alias.replace('_', ' ')} for both, and the first minus the second.", "generator": "rule-based", "notes": notes}
+        split = [d for d in group_dims[:2] if not any(cond.startswith(f"{d} ") for _, cond in versus)]
+        where += [f"{d} IS NOT NULL" for d in split]
+        labels = "".join(f"{d}, " for d in split)
+        return {"sql": f"SELECT {labels}ROUND({a}, 2) AS {alias}_{versus[0][0]}, ROUND({b}, 2) AS {alias}_{versus[1][0]}, "
+                       f"ROUND({a} - {b}, 2) AS difference\nFROM {table}" + (f"\nWHERE {' AND '.join(where)}" if where else "")
+                       + (f"\nGROUP BY {', '.join(split)}\nORDER BY difference DESC\nLIMIT 1000" if split else ""),
+                "explanation": f"Computes {alias.replace('_', ' ')}{' by ' + ' and '.join(split) if split else ''} for both, and the first minus the second.", "generator": "rule-based", "notes": notes}
     if each_customer:
         where = value_where + flag_where + num_where + date_where
         inner = f"SELECT {roles['customer']}\nFROM {table}" + (f"\nWHERE {' AND '.join(where)}" if where else "") \
@@ -557,6 +582,8 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     expl = f"Computes {alias.replace('_', ' ')}" + (f" by {', '.join(group_dims)}" if group_dims else "") \
         + (f" per {grain}" if grain and dates else "") + (f" where {' and '.join(where)}" if where else "") \
         + (f", and keeps only place {place} (equal values share a place)" if place and group_by else "") + "."
+    if day_type:
+        expl = expl[:-1] + ", for weekends and weekdays." + (" A week has 5 weekdays and 2 weekend days, so a total is not a fair comparison." if re.match(r"(SUM|COUNT)\(", raw_measure) else "")
     return {"sql": sql, "explanation": expl, "generator": "rule-based", "notes": notes}
 
 

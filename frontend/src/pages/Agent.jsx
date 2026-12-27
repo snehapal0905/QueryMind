@@ -61,7 +61,7 @@ function Files({ result }) {
 
 function PinChart({ spec }) {
   const [state, setState] = useState(null)
-  if (!spec.sql) return null
+  if (!spec.sql || spec.series) return null  // dashboard tiles show one series
   const pin = async () => {
     setState('busy')
     try {

@@ -180,6 +180,10 @@ def doubts(q: str, sql: str, vocab: set[str]) -> list[str]:
         out.append("Your question excludes something (\"not\", \"no\" or \"without\"), but I could not turn that into a filter. This answer does not exclude anything.")
     if re.search(r"\b(average|avg|mean)\b", q) and not re.search(r"AVG\(|/ COUNT", sql):
         out.append("You asked for an average, but this is not one.")
+    if re.search(r"\bmedian\b", q) and not re.search(r"MEDIAN\(|QUANTILE", sql):
+        out.append("You asked for a median, but this is not one.")
+    if re.search(r"\bdifferences?\b", q) and not re.search(r"\bdifference\b|AS change\b|growth", sql):
+        out.append("You asked for a difference, but I could not work out both sides, so this is not one.")
     if re.search(rf"(?<!at )\b(?:{_SUPERLATIVE})\b", q) and not re.search(r"GROUP BY|MAX\(|MIN\(|OFFSET", sql):
         out.append("I could not work out what to rank, so this is one overall figure, not the highest or lowest.")
     if re.search(r"\b(revenue|sales|income|turnover|earnings?)\b", q) and not re.search(r"\b(?:SUM|AVG|MAX|MIN|MEDIAN)\(", sql):

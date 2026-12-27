@@ -47,6 +47,7 @@ TERMS |= {
     r"kurtosis": "**Kurtosis** says how heavy the tails are. Excess kurtosis is 0 for a normal distribution, and higher when extreme values are more common.",
     r"z[- ]?scores?": "A **z-score** is how many standard deviations a value lies from the mean: (value - mean) / standard deviation.",
     r"iqr|inter ?quartile range": "The **interquartile range** is Q3 minus Q1: the width of the middle half of the values. Extreme values do not affect it.",
+    r"mean|averages?": "The **mean**, or average, is the sum divided by the count. A few extreme values can pull it far from a typical value.",
     r"mode": "The **mode** is the value that occurs most often. There can be more than one, or none.",
     r"normal distribution|bell curve": "A **normal distribution** is the symmetric bell shape. About 68% of values lie within 1 standard deviation of the mean, 95% within 2, and 99.7% within 3.",
     r"type (?:1|i|one) errors?": "A **type I error** is rejecting a null hypothesis that is true: a false alarm. At the 5% level it happens in 5% of such tests.",

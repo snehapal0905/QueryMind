@@ -14,7 +14,7 @@ PARSER_WORDS = set("""
 which what how many much highest lowest most least best worst top bottom average total count number percentage percent share
 proportion fraction rate median maximum minimum largest smallest biggest cheapest expensive revenue sales money income earnings turnover
 customers customer orders order transactions units items quantity monthly weekly daily yearly quarterly month week year quarter day trend
-compare between before after since until above below over under more less than fewer unique different distinct value values typical
+compare difference differences gap change weekday weekdays weekend weekends half anything between before after since until above below over under more less than fewer unique different distinct value values typical
 spending spent likely churned forecast predict unusual percentile deviation variance correlation january february march april june july august september october november december
 """.split())
 

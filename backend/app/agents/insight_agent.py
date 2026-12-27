@@ -68,6 +68,60 @@ def _trend_findings(cols: list[str], rows: list[list]) -> list[dict]:
     return [{"finding": t, "evidence": "SQL result", "source": "sql"} for t in texts]
 
 
+def _split_series(cols: list[str], rows: list[list]) -> list[dict]:
+    """A series per group. First against last means something inside a group, not across them."""
+    measure, groups = cols[2].replace("_", " "), {}
+    for r in sorted((r for r in rows if r[2] is not None), key=lambda r: str(r[0])):
+        groups.setdefault(r[1], []).append(r)
+    if not groups:
+        return []
+
+    def when(r):
+        return str(r[0])[:{"year": 4, "month": 7, "quarter": 7}.get(cols[0], 10)]
+    size = {g: sum(r[2] for r in v) for g, v in groups.items()}
+    texts = []
+    for g in sorted(groups, key=lambda g: -size[g])[:4]:
+        first, last = groups[g][0], groups[g][-1]
+        moved = f" ({(last[2] / first[2] - 1) * 100:+.1f}%)" if first[2] > 0 else ""
+        texts.append(f"{g}: {_show(cols[2], first[2])} in {when(first)} to {_show(cols[2], last[2])} in {when(last)}{moved}." if len(groups[g]) > 1
+                     else f"{g}: {_show(cols[2], first[2])} in {when(first)}, the only {cols[0]} with data.")
+    peak = max((r for v in groups.values() for r in v), key=lambda r: r[2])
+    texts.append(f"The highest {measure} is {_show(cols[2], peak[2])} for {peak[1]} in {when(peak)}." + (f" {len(groups) - 4} more groups are in the table." if len(groups) > 4 else ""))
+    # one finding: callers show only the first few
+    return [{"finding": " ".join(texts), "evidence": f"{len(rows)} rows", "source": "sql"}]
+
+
+def _side_findings(cols: list[str], rows: list[list]) -> list[dict]:
+    """Two sides per group: "West: 100 to 150 (+50.0%)"."""
+    shared = len(re.match(r"(?:[^_]+_)*", cols[1])[0]) if cols[1].split("_")[0] == cols[2].split("_")[0] else 0
+    while shared and cols[1][:shared] != cols[2][:shared]:
+        shared = cols[1].rfind("_", 0, shared - 1) + 1
+    measure = cols[1][:shared].strip("_").replace("_", " ")
+    a, b = (c[shared:].replace("_", " ") for c in cols[1:3])
+    known = [r for r in rows if r[1] is not None and r[2] is not None and r[3] is not None]
+    if not known:
+        return [{"finding": f"No group has {measure} on both sides, so there is nothing to compare.", "evidence": f"{len(rows)} rows", "source": "sql"}]
+    known.sort(key=lambda r: -r[3])
+    best, worst = known[0], known[-1]
+
+    def one(r):
+        name = str(r[0])[:{"year": 4, "month": 7, "quarter": 7}.get(cols[0], 10)] if cols[0] in GRAINS else r[0]
+        if cols[-1] == "change":
+            return f"{name}: {_show(measure.replace(' ', '_'), r[1])} to {_show(measure.replace(' ', '_'), r[2])}" + (f" ({(r[2] / r[1] - 1) * 100:+.1f}%)" if r[1] > 0 else "")
+        return f"{name}: {_show(measure.replace(' ', '_'), r[1])} against {_show(measure.replace(' ', '_'), r[2])}"
+    up = sum(r[3] > 0 for r in known)
+    if cols[-1] == "change":
+        texts = [f"From {a} to {b}, {measure} rose in {up} of {len(known)} groups.",
+                 f"{'Biggest rise' if best[3] > 0 else 'Smallest fall'}: {one(best)}."] + ([f"{'Smallest rise' if worst[3] > 0 else 'No change' if worst[3] == 0 else 'Biggest fall'}: {one(worst)}."] if len(known) > 1 else [])
+    else:
+        texts = [f"{a} has more {measure} than {b} in {up} of {len(known)} groups.", f"The gap is most in favour of {a if best[3] > 0 else b} in {one(best if best[3] > 0 else worst)}."]
+        if 0 < up < len(known):
+            texts.append(f"It is most in favour of {b} in {one(worst)}.")
+    if len(known) < len(rows):
+        texts.append(f"{len(rows) - len(known)} groups have {measure} on one side only.")
+    return [{"finding": t, "evidence": "SQL result", "source": "sql"} for t in texts]
+
+
 def sql_findings(question: str, final: dict) -> list[dict]:
     res = final["result"]
     cols, rows = res["columns"], res["rows"]
@@ -76,6 +130,12 @@ def sql_findings(question: str, final: dict) -> list[dict]:
         return out
     if cols[-1] in {"growth_pct", "running_total", "moving_avg"}:
         return _trend_findings(cols, rows)
+    if len(cols) == 4 and cols[-1] in {"change", "difference"} and len(rows) > 1:
+        return _side_findings(cols, rows)
+    if "last_order" in cols and len(rows) > 1:
+        many = f"{len(rows):,}" + (" or more" if len(rows) >= 1000 else "")
+        out.append({"finding": f"{many} customers. The most valuable is {rows[0][0]}, whose last order was on {str(rows[0][1])[:10]} ({cols[-1]} {fmt(rows[0][-1])}).", "evidence": f"{len(rows)} rows", "source": "sql"})
+        return out
     if len(rows) == 1 and len(cols) == 3 and cols[-1] == "percent_of_total":
         out.append({"finding": f"{rows[0][0]} accounts for {rows[0][2]}% of total {cols[1].replace('_', ' ')} ({fmt(rows[0][1])}).",
                     "evidence": "SQL result", "source": "sql"})
@@ -97,6 +157,8 @@ def sql_findings(question: str, final: dict) -> list[dict]:
     nums = [r[-1] for r in rows if isinstance(r[-1], (int, float))]
     is_time = isinstance(rows[0][0], str) and len(rows[0][0]) >= 10 and rows[0][0][4] == "-"
     top = rows[0]
+    if is_time and len(cols) == 3 and not any(isinstance(r[1], (int, float)) for r in rows):
+        return _split_series(cols, rows)
     if is_time:
         peak = max(rows, key=lambda r: r[-1] if r[-1] is not None else float("-inf"))
         low = min(rows, key=lambda r: r[-1] if r[-1] is not None else float("inf"))
