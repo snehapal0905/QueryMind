@@ -38,7 +38,9 @@ from app.agents.charts import chart_from_sql
 from app.agents.insight_agent import sql_findings
 from app.sql import joined, subset
 from app.sql.generator import rule_based_sql
-from app.services import catalog, preferences
+import pandas as pd
+
+from app.services import catalog, new_column, pandas_code, preferences
 from app.sql import phrasing
 
 BUILTIN = "builtin"
@@ -533,6 +535,54 @@ _METHOD = set("""outliers outlier anomalies extreme unusual groups group segment
     interquartile quartile range percent confidence standard simple linear multiple analysis correlation correlations matrix histogram boxplot scatter""".split())
 
 
+_CODE = re.compile(r"\b(?:python|pandas)\b.*\bcode\b|\bcode\b.*\b(?:python|pandas)\b|\b(?:in|using|with) (?:python|pandas)\b|^(?:show|give|write)(?: me)? (?:the |its )?(?:code|python|pandas)\b|\bthe code (?:for|of|behind)\b")
+_SQL = re.compile(r"\b(?:show|give|write|see|get|what(?: is|'s))(?: me)? (?:the |its )?(?:sql|query)\b(?! result)")
+_CODE_WORDS = re.compile(r"\b(?:please|can|could|you|show|give|write|me|get|see|how|do|to|i|we|a|the|its|python|pandas|sql|query|code|script|for|of|behind|in|using|with|this|that|it|above|last|answer|question|chart|result|what|is|same|and|did)\b|[?.!,']", re.I)
+
+
+def _working_copy(run: Run, open_id: int | None) -> int | None:
+    """A cleaned copy, or one with a new column, takes the place of the table it was made from for the rest of the chat."""
+    here = {d.id for d in catalog.tables(run.db).values()}
+    for e in run.events:
+        if e["type"] == "tool_result" and e["ok"] and e["name"] in {"add_column", "clean_dataset"} and open_id is not None and e["result"].get("made_from") == open_id:
+            made = e["result"]["new_dataset"]["id"]
+            open_id = made if made in here else open_id
+    return open_id
+
+
+def _code_for(run: Run, said: str, text: str, name: str, ds: Dataset) -> str | None:
+    """The Python or SQL behind the last answer, or behind the question in this message."""
+    wants_sql = bool(_SQL.search(said))
+    if not (wants_sql or _CODE.search(said)):
+        return None
+    asked = re.sub(r"^.*?\b(?:code|script|query|sql|python|pandas)\s+(?:code\s+)?(?:for|to|of|behind)\s+(?:the\s+)?", "", text.strip(" ?.!"), flags=re.I)
+    asked = re.sub(r"\s+(?:in|using|with) (?:python|pandas|sql)\b.*$", "", asked, flags=re.I)
+    sql = tool = None
+    if len(_CODE_WORDS.sub(" ", asked).split()) >= 2:
+        out = rule_based_sql(asked, ds.table_name, ds.profile)
+        if out["notes"]:
+            return "I can write code for a question that I can answer. Ask the question first, then \"write the Python code for this\"."
+        sql = out["sql"]
+    else:
+        last = next((e for e in reversed(run.events) if e["type"] == "tool_call"), None)
+        done = next((e for e in reversed(run.events) if e["type"] == "tool_result" and last and e["id"] == last["id"] and e["ok"]), None)
+        if not done:
+            return "Ask a question about your data first, then I can show the code for it."
+        found = catalog.tables(run.db).get(last["args"].get("dataset"))
+        if last["name"] == "joined_tables" or found is None:
+            return f"This answer comes from this SQL:\n\n```sql\n{done['result']['sql']}\n```" if done["result"].get("sql") else "I have no short code for that step. The project pack on the Datasets page has a complete notebook."
+        name, ds, sql, tool = last["args"]["dataset"], found, done["result"].get("sql"), last
+    if wants_sql:
+        return f"```sql\n{sql}\n```" if sql else "That answer was calculated in Python, not SQL. Ask for the Python code instead."
+    file = ds.file_name
+    code = pandas_code.from_sql(sql, ds.table_name, file, ds.profile) if sql else pandas_code.from_tool(tool["name"], tool["args"], file, ds.profile)
+    if code is None:
+        return "I have no short code for that step. The project pack on the Datasets page has a complete notebook."
+    needs = " ".join(["pandas", *[p for p in ("duckdb", "scipy", "statsmodels", "matplotlib") if re.search(rf"\b{p}\b", code)]])
+    where = f"Say \"export as parquet\" to get `{file}`, and put it in the same folder." if file.endswith(".parquet") else f"Put `{file}` in the same folder."
+    return f"```python\n{code}```\n\n{where} It needs `pip install {needs}`. Run it and read each line before you hand it in."
+
+
 def _not_applied(call: tuple[str, dict], text: str, name: str, ds: Dataset) -> str | None:
     """A filter the question names and the tool did not get. Said, never dropped silently."""
     args = call[1]
@@ -597,12 +647,14 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     said, text = text.lower(), to_english(text)
     text, spelling = phrasing.fix_spelling(text, set().union(*(phrasing.vocabulary(d.profile) for d in catalog.tables(run.db).values())))
     continued = ""
-    if before := _last_question(run):
+    own = bool(_CODE.search(said) or _SQL.search(said) or re.match(r"(?:add|create|make|split|group|bin|bucket|extract|derive)\b.*(?:\bcolumn\b|=|\binto\b|\bfrom\b|\bat\b)|[\w ]+=", said))
+    if not own and (before := _last_question(run)):
         asked, ds_before, profile = before
         if merged := followup.merge(asked, text, profile):
             text = continued = merged
             said, open_id = merged.lower(), ds_before.id
     text, look = _chart_words(text)
+    open_id = _working_copy(run, open_id)
     ranked, q = _rank_datasets(run.db, text, open_id), text.lower()
     picked = ranked[0][1] if ranked else None
     if picked is None:
@@ -610,7 +662,11 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         yield run._status("idle")
         return
     name, ds = picked
-    talk = everyday.small_talk(said) or everyday.define(said) or everyday.define(q)
+    column = new_column.parse(said, catalog.columns(ds), pd.read_parquet(ds.file_path) if re.search(r"\binto\b|\bat\b", said) else None) if own else None
+    talk = (column if isinstance(column, str) else None) or _code_for(run, said, text, name, ds)
+    if isinstance(column, tuple):
+        talk = ""
+    talk = talk if talk is not None else everyday.small_talk(said) or everyday.define(said) or everyday.define(q)
     if talk is None and re.search(r"\b(about|describe|overview of|summari[sz]e|summary of|explain|understand|what is in|what's in)\b.*\b(data|dataset|file|table)\b|\b(data|dataset|file) about\b", q) \
             and not re.search(r"\breport\b", q):
         talk = everyday.about(name, ds)
@@ -618,7 +674,7 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         talk = f"**{name}**: " + everyday.missing(ds)
     if talk is None and re.search(r"\b(delete|remove)\b.*\b(dataset|file|table)\b", q):
         talk = f"To delete **{name}**, open it on the Datasets page and choose Remove. I do not delete data from a chat in this mode."
-    talk = talk or everyday.model_quality(run.db, q, ds) or everyday.cannot(q, name, ds)
+    talk = talk if talk or talk == "" else everyday.model_quality(run.db, q, ds) or everyday.cannot(q, name, ds)
     if talk:
         yield run._emit({"type": "message", "text": talk, "unsupported": []})
         yield run._status("idle")
@@ -631,7 +687,9 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         return
     prefs = preferences.get(run.db)
     call, saving = None, True
-    if why := change.parse(text, name, catalog.columns(ds)):
+    if isinstance(column, tuple):
+        call = ("add_column", {"dataset": name, "name": column[0], "expression": column[1]})
+    elif why := change.parse(text, name, catalog.columns(ds)):
         call = ("explain_change", {"dataset": name, **why})
     elif re.search(r"\bdashboard\b", q):
         call = ("create_dashboard", {"name": f"{name.replace('_', ' ').capitalize()} overview", "dataset": name})
@@ -691,7 +749,10 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         elif call[0] == "export_dataset":
             msg = f"Saved {r['rows']:,} rows as **{r['file']}**."
         elif call[0] == "clean_dataset":
-            msg = f"I made a cleaned copy, **{r['new_dataset']['table']}** ({r['new_dataset']['rows']:,} rows). The original is unchanged.\n\n" + "\n".join(f"- {x}" for x in r["changes"])
+            msg = f"I made a cleaned copy, **{r['new_dataset']['table']}** ({r['new_dataset']['rows']:,} rows). The original is unchanged. This chat uses the copy from now on.\n\n" + "\n".join(f"- {x}" for x in r["changes"])
+        elif call[0] == "add_column":
+            msg = (f"I made a copy, **{r['new_dataset']['table']}**, with the new column **{r['column']}** = {column[2]}. The original is unchanged. This chat uses the copy from now on.\n\nThe first values are {', '.join(r['examples'])}."
+                   + (f" {r['empty']:,} rows have no value." if r["empty"] else ""))
         elif call[0] == "find_relationships":
             msg = "\n".join(f"- `{x['join']}` ({x['kind']}, {x['value_overlap']:.0%} of values match)"
                             for x in r["relationships"]) or "No shared key columns were found between your datasets."

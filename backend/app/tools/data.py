@@ -46,6 +46,15 @@ def frame(ctx: ToolContext, ref: str, where: str | None = None):
     return name, ds, df.iloc[sorted(rows)]
 
 
+def _copy_name(ctx: ToolContext, name: str, ending: str) -> str:
+    """retail_plus, then retail_plus2: two copies with one name would be hard to tell apart."""
+    base, taken, n = re.sub(rf"_{ending}\d*$", "", name) + f"_{ending}", set(catalog.tables(ctx.db)), 2
+    out = base
+    while out in taken:
+        out, n = f"{base}{n}", n + 1
+    return out
+
+
 def save_frame(ctx: ToolContext, df: pd.DataFrame, name: str):
     """Store a DataFrame as a new dataset (profiled and searchable like an upload)."""
     stem = Path(name).stem or "result"
@@ -344,9 +353,27 @@ def clean_dataset(ctx: ToolContext, dataset: DatasetRef,
                                                 "fill_missing", "clip_outliers"]], Field(min_length=1)],
                   columns: Annotated[list[str] | None, Field(description="Limit to these columns; default all")] = None) -> dict:
     """Make a cleaned copy of a dataset. The original is never changed. Returns the new table name and a log of every change."""
-    name, _, df = frame(ctx, dataset)
+    name, ds, df = frame(ctx, dataset)
     out, log = statistics.clean(df, list(steps), columns)
-    return {"new_dataset": save_frame(ctx, out, f"{name}_clean"), "changes": log}
+    return {"new_dataset": save_frame(ctx, out, _copy_name(ctx, name, "clean")), "made_from": ds.id, "changes": log}
+
+
+@tool(risk="write")
+def add_column(ctx: ToolContext, dataset: DatasetRef,
+               name: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,40}$")],
+               expression: Annotated[str, Field(description="DuckDB SQL giving one value per row, such as quantity * unit_price")]) -> dict:
+    """Make a copy of a dataset with one calculated column added. The original is never changed."""
+    from app.services import new_column
+    table, ds, df = frame(ctx, dataset)
+    if name.lower() in {str(c).lower() for c in df.columns}:
+        raise ToolError(f"There is already a column '{name}'.")
+    try:
+        out = new_column.add(df, name, expression)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    values = out[name]
+    return {"new_dataset": save_frame(ctx, out, _copy_name(ctx, table, "plus")), "made_from": ds.id, "column": name, "expression": expression,
+            "empty": int(values.isna().sum()), "examples": [str(v) for v in values.dropna().head(3)]}
 
 
 @tool(risk="write")
