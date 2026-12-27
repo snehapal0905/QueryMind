@@ -153,6 +153,10 @@ def adapt(text: str, profile: dict) -> str:
     cols = profile["column_profiles"]
     values, names = _value_words(profile), _column_words(profile)
     out = text.replace("\u2019", "'")
+    # "mode of payment" is the payment method, or whatever this data calls it
+    for c in profile["column_profiles"]:
+        if m := re.fullmatch(r"(payment|transport|travel|delivery|shipping|shipment)(?:_(?:mode|method|type))?", c["name"].lower()):
+            out = re.sub(rf"\bmodes? of {m[1]}\b", c["name"].replace("_", " "), out, flags=re.I)
     out = re.sub(r"\b[a-z]{2,5}\b", lambda m: _CHAT_SPELLING.get(m[0].lower(), m[0]) if m[0].lower() not in names | values else m[0], out, flags=re.I)
     out = re.sub(r"\bi mean\b|\bin terms of\b|\bgoing by\b", " ", out, flags=re.I)
     out = re.sub(r"\bstrongest\b", "highest", re.sub(r"\b(?:weakest|poorest)\b", "lowest", out, flags=re.I), flags=re.I)

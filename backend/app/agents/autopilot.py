@@ -482,6 +482,8 @@ def _as_pie(chart: dict) -> str | None:
 
 
 _HOW = {
+    "describe_numbers": "The mean and standard deviation react strongly to extreme values; the median and interquartile range hardly do. A common mistake is to report only the mean of a skewed column.",
+    "statistical_test": "A test asks how surprising your data would be if the null hypothesis were true. A common mistake is to read a large p-value as proof that there is no difference.",
     "plot": "A plot shows what an average hides: tails, gaps and groups. A common mistake is to report only the mean when a few extreme rows move it.",
     "find_anomalies": "Two methods look for rows that are easy to separate from the rest or lie far from their neighbours. A common mistake is to delete such rows without looking at them.",
     "decision_tree": "At each step the tree picks the one question that separates the answers best, then repeats inside each part. A common mistake is to let it grow deep: it then fits this data and fails on new rows.",

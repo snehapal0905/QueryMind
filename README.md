@@ -16,7 +16,7 @@ QueryMind plans the analysis, retrieves the relevant schema (RAG), writes SQL an
 trains and compares ML models when needed, and explains the result. **Every number in an answer is
 checked against the query or model output before you see it.**
 
-It runs on your computer, **with no API key**. Use it in four ways, all sharing one set of 35 tools:
+It runs on your computer, **with no API key**. Use it in four ways, all sharing one set of 37 tools:
 
 | | |
 |---|---|
@@ -30,6 +30,9 @@ the score is without it. Ask "build a decision tree" for rules you can read, or 
 
 Plots from statistics class work in chat: histogram, boxplot with outliers, scatter with a trend line, correlation matrix and pie, each
 with one or two sentences on what it shows. Filters in words ("for fiber customers") apply to plots, outliers, segments and risk lists too.
+
+Statistics homework works by name: t-test, ANOVA, chi-square, normality, regression, confidence interval, z-score and probability, written out
+as null hypothesis, numbers and conclusion.
 
 Forecasts take filters and groups ("forecast revenue for the North region", "orders next week by region"). Each method is first tested on
 earlier points in time, and the answer says how far off it usually is. What cannot be read from the question is refused, not guessed.

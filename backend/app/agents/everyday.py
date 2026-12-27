@@ -8,6 +8,7 @@ import re
 
 from sqlalchemy import select
 
+from app.agents import stats_request
 from app.database.models import Dataset, MlExperiment, TrainedModel
 from app.ml import change, task_detection
 from app.rag.embeddings import tokenize
@@ -37,6 +38,20 @@ TERMS = {
     r"churn(?: rate)?": "**Churn** is customers leaving. The churn rate is the number who left divided by all customers.",
 }
 TERMS |= {
+    r"anova|analysis of variance": "**ANOVA** (analysis of variance) tests whether the mean is the same in several groups. It compares the spread between groups with the spread inside them. It says that some group differs, not which.",
+    r"t[- ]?tests?": "A **t-test** asks whether two means differ by more than chance would explain, or whether one mean differs from a given number.",
+    r"chi[- ]?squared?(?: tests?)?": "A **chi-square test** asks whether two category columns are related. It compares the counts you see with the counts you would expect if they had nothing to do with each other.",
+    r"confidence intervals?": "A **confidence interval** is a range for an unknown value, such as the true mean. If you repeated the study many times, 95% of the 95% intervals would hold it.",
+    r"standard error": "The **standard error** is how far a sample mean typically is from the true mean: the standard deviation divided by the square root of n. More rows make it smaller.",
+    r"skew(?:ness|ed data)?": "**Skewness** says whether one side has a longer tail. Above 0 the tail is on the high side, below 0 on the low side, and 0 is symmetric.",
+    r"kurtosis": "**Kurtosis** says how heavy the tails are. Excess kurtosis is 0 for a normal distribution, and higher when extreme values are more common.",
+    r"z[- ]?scores?": "A **z-score** is how many standard deviations a value lies from the mean: (value - mean) / standard deviation.",
+    r"iqr|inter ?quartile range": "The **interquartile range** is Q3 minus Q1: the width of the middle half of the values. Extreme values do not affect it.",
+    r"mode": "The **mode** is the value that occurs most often. There can be more than one, or none.",
+    r"normal distribution|bell curve": "A **normal distribution** is the symmetric bell shape. About 68% of values lie within 1 standard deviation of the mean, 95% within 2, and 99.7% within 3.",
+    r"type (?:1|i|one) errors?": "A **type I error** is rejecting a null hypothesis that is true: a false alarm. At the 5% level it happens in 5% of such tests.",
+    r"type (?:2|ii|two) errors?": "A **type II error** is not rejecting a null hypothesis that is false: a missed effect. Small samples make it more likely.",
+    r"central limit theorem|clt": "The **central limit theorem** says that means of large random samples are close to normally distributed, even when the data are not.",
     r"decision trees?": "A **decision tree** asks one question about a row at a time, such as \"tenure under 12 months?\", until it reaches an answer. It is easy to read, but a deep one memorises the data. Say \"build a decision tree\" to see one for your data.",
     r"random forests?": "A **random forest** grows many decision trees, each on a random part of the rows and columns, and lets them vote. It is steadier than one tree, but you can no longer read it as simple rules.",
     r"(?:gradient )?boosting|xg ?boost": "**Gradient boosting** (XGBoost is a well-known version) builds small trees one after another, each correcting the mistakes of those before. It is often the most accurate choice for tables, and it overfits if it runs too long.",
@@ -96,7 +111,7 @@ def cannot(q: str, name: str, ds: Dataset) -> str | None:
     cols = catalog.columns(ds)
     if re.search(r"\bforecast\w*|\bprojections?\b|\bpredict\w*\b.*\bnext (?:\w+ )?(?:day|week|month|quarter|year)", q) and not any(c["semantic_type"] == "datetime" for c in cols):
         return f"I cannot forecast from **{name}**: it has no date column, so there is no past to continue. Load data with a date on each row, or ask me to predict a column instead."
-    if missing_part := plot_request(q, name, ds)[1]:
+    if missing_part := stats_request.read(q, name, ds)[1] or plot_request(q, name, ds)[1]:
         return missing_part
     if (re.search(task_detection.MODEL, q) or _TREE.search(q)) and task_detection.pick_target(q, ds.profile) is None:
         fit = [c["name"] for c in cols if c["semantic_type"] in {"boolean", "numeric"} or c["semantic_type"] == "categorical" and c["unique"] <= 10]
@@ -256,6 +271,8 @@ def plot_request(q: str, name: str, ds: Dataset) -> tuple[dict | None, str | Non
 def route(q: str, name: str, ds: Dataset) -> tuple[str, dict] | None:
     """Requests that go to the newer tools."""
     cols = catalog.columns(ds)
+    if found := stats_request.read(q, name, ds)[0]:
+        return found
     if (wanted := plot_request(q, name, ds)[0]) is not None:
         return "plot", wanted
     if re.search(r"\b(?:anomal\w+|unusual|outliers?|suspicious|strange|abnormal|weird)\b", q) and any(c["semantic_type"] == "numeric" for c in cols) \
@@ -300,7 +317,7 @@ def say(tool: str, r: dict) -> str | None:
     if kept := r.get("only_rows_where"):
         text = say(tool, {k: v for k, v in r.items() if k != "only_rows_where"})
         return text and f"*Only rows where {kept}.*\n\n{text}"
-    if tool == "plot":
+    if tool in {"plot", "describe_numbers", "statistical_test"}:
         return r["summary"]
     if tool == "find_anomalies":
         rows = "\n".join(f"- Row {x['row'] + 1}: {'; '.join(x['reasons'])}" for x in r["examples"][:5] if x["reasons"])

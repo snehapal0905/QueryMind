@@ -184,6 +184,52 @@ def plot(ctx: ToolContext, dataset: DatasetRef,
 
 
 @tool()
+def describe_numbers(ctx: ToolContext, dataset: DatasetRef,
+                     column: Annotated[str | None, Field(description="Leave empty for a table of all number columns")] = None,
+                     confidence: Annotated[float, Field(gt=0.5, lt=1)] = 0.95,
+                     z_score: Annotated[bool, Field(description="Only z-scores: of `value`, or of the extreme values")] = False,
+                     value: float | None = None,
+                     focus: Annotated[Literal["mode", "range", "iqr", "skewness", "kurtosis", "standard_error", "ci"] | None, Field(description="Measure to say first")] = None,
+                     where: Where = None) -> dict:
+    """Descriptive statistics: mean, median, mode, spread, skewness, standard error and a confidence interval of the mean."""
+    from app.ml import classroom
+    _, ds, df = frame(ctx, dataset, where)
+    if column is None:
+        out = classroom.overview(df, [c["name"] for c in catalog.columns(ds) if c["semantic_type"] == "numeric"])
+    elif column not in df.columns:
+        raise ToolError(f"Unknown column '{column}'. Columns: {', '.join(df.columns)}.")
+    else:
+        out = classroom.z_scores(df, column) if z_score and value is None else classroom.describe(df, column, confidence, value, focus)
+    return {**out, **({"only_rows_where": subset.words(where)} if where else {})}
+
+
+@tool()
+def statistical_test(ctx: ToolContext, dataset: DatasetRef,
+                     test: Literal["t_test", "anova", "chi_square", "normality", "regression", "probability"],
+                     column: Annotated[str | None, Field(description="The number to test; for chi_square a category")] = None,
+                     by: Annotated[str | None, Field(description="Group column")] = None,
+                     mean: Annotated[float | None, Field(description="t_test of one mean against this number")] = None,
+                     inputs: Annotated[list[str] | None, Field(description="Input columns for regression")] = None,
+                     where: Where = None) -> dict:
+    """A named test written out as in a statistics course: null hypothesis, numbers, conclusion. For probability, `where` is the event. When no test is named, use compare_groups."""
+    from app.ml import classroom
+    _, _, df = frame(ctx, dataset, None if test == "probability" else where)
+    for c in (column, by, *(inputs or [])):
+        if c and c not in df.columns:
+            raise ToolError(f"Unknown column '{c}'. Columns: {', '.join(df.columns)}.")
+    if test == "probability":
+        if not where:
+            raise ToolError("Give the event as `where`.")
+        return classroom.probability(len(frame(ctx, dataset, where)[2]), len(df), subset.words(where))
+    if not column or test in {"anova", "chi_square"} and not by or test == "regression" and not inputs:
+        raise ToolError("This test needs " + {"anova": "column and by", "chi_square": "column and by", "regression": "column and inputs"}.get(test, "column") + ".")
+    out = {"t_test": lambda: classroom.t_test(df, column, by, mean), "anova": lambda: classroom.anova(df, column, by),
+           "chi_square": lambda: classroom.chi_square(df, column, by), "normality": lambda: classroom.normality(df, column),
+           "regression": lambda: classroom.regression(df, column, inputs)}[test]()
+    return {**out, **({"only_rows_where": subset.words(where)} if where else {})}
+
+
+@tool()
 def find_relationships(ctx: ToolContext) -> dict:
     """Find which datasets can be joined and on which columns, by comparing the actual values. Use it before joining tables."""
     return {"relationships": catalog.relationships(ctx.db)}

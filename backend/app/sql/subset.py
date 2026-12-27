@@ -54,4 +54,5 @@ def words(where: str | None) -> str:
         return ""
     text = re.sub(r"LOWER\(CAST\((\w+) AS VARCHAR\)\)", r"\1", where)
     text = re.sub(r"DATE '([^']*)'|'([^']*)'", lambda m: m[1] or m[2], text)
+    text = re.sub(r"\b(\w+) (NOT )?IN \(([^)]*)\)", lambda m: f"{m[1].replace('_', ' ')} is {'not ' if m[2] else ''}{m[3].replace(', ', ' or ')}", text)
     return re.sub(r"\b(\w+) (=|<>)", lambda m: f"{m[1].replace('_', ' ')} {'is' if m[2] == '=' else 'is not'}", text)
