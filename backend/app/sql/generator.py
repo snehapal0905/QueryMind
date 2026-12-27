@@ -190,7 +190,8 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     if not NESTED.search(question.lower()) and special.split_steps(
             adapt(question, profile), "revenue" in {m["name"] for m in infer_metrics(table, profile["column_profiles"])}):
         out["notes"].append("This question has two steps, and I could only do one of them, so this may not answer it.")
-    out["notes"] = out["notes"] + special.doubts(adapt(question, profile).lower(), out["sql"], vocabulary(profile))
+    more = special.doubts(adapt(question, profile).lower(), out["sql"], vocabulary(profile))
+    out["notes"] += [n for n in more if not ("not one" in n and any("not an average" in x for x in out["notes"]))]
     return out
 
 

@@ -33,7 +33,7 @@ from app.database.models import AgentSession
 from app.llm import chat as llm_chat
 from app.llm.client import LLMUnavailable, rules_only
 from app.llm.hinglish import to_english
-from app.agents import everyday
+from app.agents import everyday, followup
 from app.services import catalog, preferences
 from app.sql import phrasing
 
@@ -492,6 +492,15 @@ def _explain_sql(sql: str) -> str:
     return text[0].upper() + text[1:] + "." + tip
 
 
+def _last_question(run: Run) -> tuple[str, Dataset] | None:
+    """The full text and dataset of the last question answered with a query, unless something else was done since."""
+    last = next((e for e in reversed(run.row.events or []) if e["type"] == "tool_call"), None)
+    if last is None or last["name"] != "classic_pipeline":
+        return None
+    ds = catalog.tables(run.db).get(last["args"].get("dataset"))
+    return (last["args"]["question"], ds) if ds else None
+
+
 def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     """Rule-based mode: route to one tool, or to the classic pipeline. Limited, but needs nothing installed."""
     from app.ml import change
@@ -499,6 +508,12 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     yield run._status("running")
     said, text = text.lower(), to_english(text)
     text, spelling = phrasing.fix_spelling(text, set().union(*(phrasing.vocabulary(d.profile) for d in catalog.tables(run.db).values())))
+    continued = ""
+    if before := _last_question(run):
+        asked, ds_before = before
+        if merged := followup.merge(asked, text, ds_before.profile):
+            text = continued = merged
+            said, open_id = merged.lower(), ds_before.id
     ranked, q = _rank_datasets(run.db, text, open_id), text.lower()
     picked = ranked[0][1] if ranked else None
     if picked is None:
@@ -617,6 +632,8 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
                 msg = f"The {step[1]} is **{rows[0][at]}**. " + msg
         if final and final.get("explanation"):
             msg += f"\n\n*How I read it: {final['explanation']}*"
+        if continued:
+            msg = f"*{continued[:1].upper()}{continued[1:]}:*\n\n{msg}"
         notes = [n for n in (_other_reading(ranked, open_id), phrasing.spelling_note(spelling) if spelling else "") if n] + (ins.get("notes") or [])
         msg += "".join(f"\n\n> {n}" for n in notes)
         if prefs.teach and final:
