@@ -638,5 +638,6 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         msg += "".join(f"\n\n> {n}" for n in notes)
         if prefs.teach and final:
             msg += f"\n\n**How it works:** {_explain_sql(final['sql'])}"
-        yield run._emit({"type": "message", "text": msg, "unsupported": []})
+        ideas = followup.suggest(text, ds.table_name, ds.profile) if final and final["result"]["rows"] and not notes else []
+        yield run._emit({"type": "message", "text": msg, "unsupported": [], "next": ideas})
     yield run._status("idle")

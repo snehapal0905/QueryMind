@@ -71,6 +71,33 @@ def per_customer(q: str, roles: dict, metrics: dict, cols: list[dict], rows: int
     return q, ""
 
 
+_ORDER_WORTH = re.compile(r"\b(?:orders?|transactions?|purchases?|bills?)\s+(?:(?:that (?:are|were)|worth|valued(?: at)?|costing|of|with (?:a |an )?(?:value|amount|total)(?: of)?)\s+)*$")
+
+
+def order_worth(q: str, roles: dict, metrics: dict, cols: list[dict], rows: int) -> tuple[str, str]:
+    """"Orders above 5000" is about the value of each order. -> (question left to parse, WHERE condition or "")."""
+    order = next((c for c in cols if c["name"] == roles.get("order")), None)
+    if not order or order.get("unique", 0) < rows or not metrics.get("revenue", "").startswith("SUM("):
+        return q, ""  # an order of several rows has no value of its own here
+    for m in _COMPARE.finditer(q):
+        before = _ORDER_WORTH.search(q[:m.start()])
+        if before and not m.group(3) and not re.search(r"\b(?:with|having|have|has|had|got|get|whose)\s+$", q[:before.start()]) \
+                and not re.match(r"\s*(?:times|items?|units?|orders?)\b", q[m.end():]):
+            op = next(o for p, o in _OPS if re.fullmatch(p, m.group(1)))
+            return blank(q, *m.span()), f"{metrics['revenue'][4:-1]} {op} {m.group(2).replace(',', '')}"
+    return q, ""
+
+
+def group_size(q: str) -> tuple[str, list[str]]:
+    """"Regions with more than 900 orders": a condition on each group's count. -> (question left to parse, HAVING conditions)."""
+    for m in _COMPARE.finditer(q):
+        if not m.group(3) and re.match(r"\s*(?:orders|transactions|purchases|customers)\b", q[m.end():]) \
+                and re.search(r"\b(?:with|having|have|has|had|got|get)\s+$", q[:m.start()]):
+            op = next(o for p, o in _OPS if re.fullmatch(p, m.group(1)))
+            return f"{q[:m.start()]}number of {q[m.end():].lstrip()}", [f"{{measure}} {op} {m.group(2).replace(',', '')}"]
+    return q, []
+
+
 def weekend(q: str, dates: list[str]) -> tuple[str, list[str]]:
     if not dates or not (m := re.search(r"\b(?:on )?(?:the )?(weekends?|weekdays)\b", q)):
         return q, []
@@ -118,6 +145,8 @@ def doubts(q: str, sql: str, vocab: set[str]) -> list[str]:
         out.append("I could not work out what to rank, so this is one overall figure, not the highest or lowest.")
     if re.search(r"\b(revenue|sales|income|turnover|earnings?)\b", q) and not re.search(r"\b(?:SUM|AVG|MAX|MIN|MEDIAN)\(", sql):
         out.append("I found no price or amount to work out revenue from, so this counts rows instead.")
+    if re.search(r"\b(?:percent\w*|share|proportion|fraction) of\b|% of\b", q) and not re.search(r"percent|_rate\b|_pct\b", sql):
+        out.append("You asked for a percentage, but I could not work out what it is a part of, so this is not one.")
     if MORE_BY.search(q) and "difference" not in sql:
         out.append("I could not work out the difference you asked for.")
     for m in re.finditer(r"\b(new|repeat|returning|loyal|first[- ]time) (?:customers?|buyers?|clients?|users?|orders?)\b", q):

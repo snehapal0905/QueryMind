@@ -186,6 +186,19 @@ def _share_sql(table: str, measure: str, alias: str, group_dims: list[str], valu
     return f"{inner}\nORDER BY percent_of_total DESC\nLIMIT 50"
 
 
+def _part_of(q: str, value_where: list[str], cols: list[dict]) -> str | None:
+    """Which condition is the part being measured: in "percentage of orders in West paid by UPI", the one that comes with the verb."""
+    if len(value_where) == 1:
+        return value_where[0]
+    after_verb = []
+    for w in value_where:
+        value = re.search(r"'([^']+)'", w)[1].lower()
+        before = q[:q.find(value)] if value in q else ""
+        if re.search(r"\b(?:are|is|were|was|comes?|came|paid|bought|made|belongs?)\b(?:(?!\b(?:in|for|within|among)\b).)*$", before):
+            after_verb.append(w)
+    return after_verb[0] if len(after_verb) == 1 else None
+
+
 def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     if trend := trend_sql(adapt(question, profile), profile, lambda q: rule_based_sql(q, table, profile)):
         return trend
@@ -258,7 +271,11 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     roles = column_roles(cols)
     q, place = special.ordinal(q)
     q, each_customer = special.per_customer(q, roles, metrics, cols, profile["rows"])
+    q, worth = special.order_worth(q, roles, metrics, cols, profile["rows"])
+    q, size = special.group_size(q) if not each_customer else (q, [])
     q, num_where, having, notes = numeric_conditions(q, numeric)
+    having = having + size
+    num_where += [worth] if worth else []
     if gap := special.outside(q, next((c for c in cols if c["name"] in dates[:1]), None)):
         notes.append(gap)
     versus = special.two_periods(q, dates) if special.MORE_BY.search(asked) else []
@@ -352,7 +369,7 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         measure, alias = f"SUM({quantity})", "units_sold"
     elif "order_count" in metrics and re.search(r"\b(?:how many|number of|count of|total)\s+(?:\w+\s+){0,2}?(?:orders|transactions|purchases)\b", q):
         measure, alias = metrics["order_count"], "orders"  # "number of orders placed by customers" counts orders
-    elif re.search(r"customers?|buyers?|clients?", q) and re.search(r"how many|number|count|unique", q) \
+    elif re.search(r"customers?|buyers?|clients?", q) and re.search(r"how many|number|count|unique|(?:percent\w*|share|proportion|fraction|%) of (?:(?:the|our|all) )*(?:customers|buyers|clients)", q) \
             and "customer_count" in metrics:
         measure, alias = metrics["customer_count"], "customers"
     elif "customer_count" in metrics and re.match(rf"\W*(?:(?:show|me|the|our|all|total|daily|weekly|monthly|yearly{known_values})\s+)*(?:customers|buyers|clients)\s+(?:by|per|in|for|from|each|during|with)\b", asked):
@@ -361,6 +378,8 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         measure, alias = metrics["order_count"], "orders"
     elif rate_col:
         measure, alias = metrics[f"{rate_col}_rate"], f"{rate_col}_rate"
+    elif quantity and "order" in roles and re.search(r"\b(?:sells?|sold|selling)\b", q):
+        measure, alias = f"SUM({quantity})", "units_sold"  # "which category sells the most"
     elif "revenue" in metrics and "order" in roles and names_group and re.search(r"\b(best|worst|highest|lowest)\b", q):
         measure, alias = metrics["revenue"], "revenue"  # "our best month" is about sales, not about the number of rows
     if re.search(r"\brate\b", q) and not alias.endswith("_rate") and "rate" not in alias:
@@ -464,6 +483,20 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     if alias == "row_count" and group_by and "order" in roles and (m := re.match(r"\W*(?:show (?:me )?)?(?:the )?(\w+)\s+(?:by|per)\b", asked)) \
             and not re.match(r"(rows?|records?|entries|count|sales|data)$", m[1]):
         notes.append(f"I could not tell what to calculate for \"{m[1]}\", so this counts rows.")
+
+    if SHARE.search(q) and not rate_measured and value_where and (grain and dates or len(value_where) > 1 or any(not value_where[0].startswith(f"{d} ") for d in group_dims[:2])) and re.match(r"(SUM|COUNT)\(", raw_measure):
+        if part := _part_of(q, value_where, cols):
+            split = [d for d in group_dims[:2] if not part.startswith(f"{d} ")]
+            keep = [w for w in value_where if w != part] + flag_where + num_where + date_where + [f"{part.split(' ')[0]} IS NOT NULL"] + [f"{d} IS NOT NULL" for d in split]
+            labels = ([f"date_trunc('{grain}', {dates[0]}) AS {grain}"] if grain and dates else []) + split
+            if missing := next((c.get("missing") for c in cols if c["name"] == part.split(" ")[0]), 0):
+                notes.append(f"{missing:,} rows with no {part.split(' ')[0].replace('_', ' ')} are left out of the total.")
+            sql = f"SELECT {', '.join([*labels, f'ROUND(100.0 * {raw_measure} FILTER (WHERE {part}) / {raw_measure}, 1) AS percent_of_{alias}'])}\nFROM {table}\nWHERE {' AND '.join(keep)}"
+            if labels:
+                sql += f"\nGROUP BY {', '.join(str(i + 1) for i in range(len(labels)))}\nORDER BY {'1' if grain and dates else f'percent_of_{alias} DESC'}\nLIMIT 1000"
+            return {"sql": sql, "generator": "rule-based", "notes": notes,
+                    "explanation": f"Computes the percentage of {alias.replace('_', ' ')} where {part}" + (f", by {' and '.join([*([grain] if grain and dates else []), *split])}" if labels else "")
+                                   + (f", among rows where {' and '.join(w for w in value_where if w != part)}" if len(value_where) > 1 else "") + "."}
 
     if SHARE.search(q) and not rate_measured and not grain and (alias == "row_count" or re.match(r"(SUM|COUNT)\(", raw_measure)):
         shared = _share_sql(table, measure, alias, group_dims, value_where, flag_where + num_where + date_where, dims)

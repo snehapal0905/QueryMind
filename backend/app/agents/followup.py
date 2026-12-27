@@ -22,6 +22,8 @@ _TOP = re.compile(r"\b(?:the\s+)?(top|bottom)\s+(\d+|three|five|ten)\b", re.I)
 _AGG = re.compile(r"\b(?:the\s+)?(average|avg|mean|median|total|sum|maximum|max|minimum|min)\b", re.I)
 _NOT = re.compile(r"\b(?:excluding|exclude|except|without|not|other than|minus|leave out|remove)\b", re.I)
 _IT_MOVED = re.compile(r"\b(?:it|that|this) (grow|grew|increased?|change|changed)\b", re.I)
+# Another grouping would change what these mean, not only how the result is split.
+_COMPLEX = re.compile(r"\b(?:top|bottom|best|worst|than|each|grew|grow|growth|cumulative|running|moving|correlat\w*|percentile)\b|\bwith the (?:\w+ )?\w+(?:est|st)\b", re.I)
 _FILLER = re.compile(r"\b(?:for|in|the|of|only|just|on|with|please|and|as|a|an|me|mein|ka|ki|ke|se|wal[aei]|instead|too|also|then|now|from|to|show|split|"
                      r"those|these|that|this|it|value|values|people|customers?|orders? from)\b|[?.,!]", re.I)
 _MEASURES = {"revenue": r"(?:revenue|sales|turnover|income)", "number of orders": r"(?:number of |how many )?(?:orders|transactions)",
@@ -103,6 +105,10 @@ def merge(previous: str, text: str, profile: dict) -> str | None:
         return None
 
     # ---- put it into the previous question
+    if any(k == "group" for k, _ in changes):
+        base = re.sub(r"^ ?(?:show (?:me )?)?(?:the )?(?:top|bottom|best|worst) \w+ \w+(?: \w+)? by ", " ", base, flags=re.I)  # "top 5 customers by revenue" by month
+        if _COMPLEX.search(base):
+            return None
     if any(k in {"group", "top", "measure"} for k, _ in changes):  # "which region has the highest revenue" -> "revenue by region"
         base = re.sub(rf"\bwhich ({group}) (?:has|had|have|makes?|made|sells?|got|gets) (?:the )?(?:highest|lowest|most|least|best|biggest) (.+?)(?= in | for |\s*$)",
                       r"\2 by \1", base, flags=re.I)
@@ -133,3 +139,36 @@ def merge(previous: str, text: str, profile: dict) -> str | None:
     if left:
         base += f" for {left}"  # not known: the answer will say so, in the right context
     return re.sub(r"\s+", " ", base).strip()
+
+
+def suggest(question: str, table: str, profile: dict, limit: int = 3) -> list[str]:
+    """Short next questions. Each has been tried: the rules understand it and it changes the answer."""
+    from app.sql.generator import rule_based_sql
+    q = question.lower()
+    dims = [c for c in profile["column_profiles"] if c["semantic_type"] == "categorical" and 2 <= c.get("unique", 0) <= 12]
+    free = [c for c in dims if not re.search(rf"\b{_spoken(c['name'])}\b|\b{re.escape(c['name'].lower().split('_')[-1])}\b", q)
+            and not any(str(v["value"]).lower() in q for v in c.get("top_values") or [])]
+    when = next((c for c in profile["column_profiles"] if c["semantic_type"] == "datetime" and c.get("min") and c.get("max")), None)
+    grain = re.search(r"\b(?:day|week|month|quarter|year|daily|weekly|monthly|quarterly|yearly)\b", q)
+    ideas = [f"By {c['name'].lower().replace('_', ' ')}" for c in free[:1]]
+    if when and not grain and when["min"][:7] != when["max"][:7]:
+        ideas.append("By month")
+    if when and grain and re.search(_MEASURES["revenue"], q) and "growth" not in q:
+        ideas.append("Month over month revenue growth")
+    if when and not _TIME.search(q) and when["min"][:4] != when["max"][:4]:
+        ideas.append(f"Only {when['max'][:4]}")
+    ideas += [f"Only {c['top_values'][0]['value']}" for c in free[1:2] if c.get("top_values")]
+    ideas += [f"By {c['name'].lower().replace('_', ' ')}" for c in free[1:3]]
+    try:
+        seen, out = {rule_based_sql(question, table, profile)["sql"]}, []
+        for idea in ideas:
+            full = merge(question, idea, profile) or (idea if " " in idea and "growth" in idea else None)
+            tried = rule_based_sql(full, table, profile) if full else None
+            if tried and not tried["notes"] and tried["sql"] not in seen:
+                seen.add(tried["sql"])
+                out.append(idea)
+            if len(out) == limit:
+                break
+        return out
+    except Exception:  # a suggestion is never worth losing the answer for
+        return []

@@ -60,6 +60,7 @@ def _trend_findings(cols: list[str], rows: list[list]) -> list[dict]:
         texts = [f"{name(first)}: {measure} changed by {first[-1]:+.1f}% to {fmt(first[-2])}."]
         if len(known) > 1:
             other = down if first is up else up
+            texts = [f"The {'strongest' if first is up else 'weakest'} change in {measure} was {first[-1]:+.1f}% ({name(first)}), to {fmt(first[-2])}."]
             texts.append(f"The {'weakest' if other is down else 'strongest'} change was {other[-1]:+.1f}% ({name(other)}).")
             rose = sum(r[-1] > 0 for r in known)
             texts.append(f"It rose in {rose} of {len(known)} comparisons.")

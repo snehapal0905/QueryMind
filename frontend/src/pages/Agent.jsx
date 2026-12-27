@@ -93,7 +93,7 @@ function Approval({ event, onDecide, busy }) {
   )
 }
 
-function Transcript({ events, draft, busy, onDecide }) {
+function Transcript({ events, draft, busy, onDecide, onAsk }) {
   const results = new Map(events.filter((e) => e.type === 'tool_result').map((e) => [e.id, e]))
   const decided = new Set(events.filter((e) => e.type === 'decision' || e.type === 'tool_result').map((e) => e.id))
   const firstOpen = events.find((e) => e.type === 'tool_call' && !results.has(e.id))?.id
@@ -115,6 +115,8 @@ function Transcript({ events, draft, busy, onDecide }) {
           case 'message': return (
             <div key={i} className="card p-5"><Markdown text={e.text} />
               {e.link && <Link to={e.link} className="btn-primary mt-3">{e.link === '/practice' ? 'Open Practice' : 'Open Datasets'}</Link>}
+              {!busy && i === events.length - 1 && e.next?.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-500">Ask next:</span>
+                {e.next.map((s) => <button key={s} className="btn-ghost" onClick={() => onAsk(s)}>{s}</button>)}</div>}
               {e.unsupported?.length > 0 && <div className="mt-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><AlertTriangle size={15} className="mt-0.5 shrink-0" />
                 Not found in any result, so do not rely on: {e.unsupported.map((n) => n.toLocaleString()).join(', ')}</div>}
             </div>)
@@ -222,7 +224,7 @@ export default function Agent() {
             {model === 'builtin' && config?.local_mode && <p className="mt-4 text-sm text-slate-500">Built-in rules answer common questions only. For open-ended work, install <span className="font-medium">Ollama</span> and run <code className="rounded bg-slate-100 px-1 font-mono text-xs">ollama pull qwen3.5:4b</code>. It is free and stays on your computer.</p>}
           </div>
         )}
-        <Transcript events={events} draft={draft} busy={busy} onDecide={decide} />
+        <Transcript events={events} draft={draft} busy={busy} onDecide={decide} onAsk={send} />
         <div className="mt-4"><ErrorBox error={error} /></div>
 
         <div className="sticky bottom-0 mt-6 bg-gradient-to-t from-slate-50 from-80% pb-4 pt-6">

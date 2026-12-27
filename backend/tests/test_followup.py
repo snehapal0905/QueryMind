@@ -4,8 +4,9 @@ import json
 import pandas as pd
 import pytest
 
-from app.agents.followup import merge
+from app.agents.followup import merge, suggest
 from app.services.profiling import profile_dataframe
+from app.sql.generator import rule_based_sql
 
 SHOP = profile_dataframe(pd.DataFrame({
     "order_id": range(12), "order_date": pd.date_range("2023-10-01", periods=12, freq="MS"), "customer_id": [1, 1, 2, 2, 3, 3] * 2,
@@ -64,3 +65,12 @@ def test_in_a_chat(client, retail, churn):
     assert "'Electronics'" in result["result"]["sql"] and "2024-01-01" in result["result"]["sql"]
     text, _ = say("churn rate by contract")
     assert "Month-to-month" in text and "Electronics" not in text
+
+
+@pytest.mark.parametrize("question", ["revenue by region", "total revenue", "revenue by month", "how many orders in 2024 for Toys", "average unit price by product category"])
+def test_suggestions_can_all_be_answered(question):
+    ideas = suggest(question, "t", SHOP)
+    assert 1 <= len(ideas) <= 3
+    for idea in ideas:
+        out = rule_based_sql(merge(question, idea, SHOP) or idea, "t", SHOP)
+        assert not out["notes"] and out["sql"] != rule_based_sql(question, "t", SHOP)["sql"]
