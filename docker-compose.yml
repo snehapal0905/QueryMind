@@ -8,6 +8,8 @@ services:
     environment:
       STORAGE_DIR: /data
       DATABASE_URL: ${DATABASE_URL:-}
+      QDRANT_URL: ${QDRANT_URL:-}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
     volumes: [querymind-data:/data]
     ports: ["8000:8000"]
 
@@ -15,6 +17,12 @@ services:
     build: { context: frontend }
     depends_on: [backend]
     ports: ["8080:80"]
+
+  # QDRANT_URL=http://qdrant:6333 docker compose --profile qdrant up --build
+  qdrant:
+    profiles: [qdrant]
+    image: qdrant/qdrant:v1.20.0
+    volumes: [qdrant-data:/qdrant/storage]
 
   postgres:
     profiles: [postgres]
@@ -26,3 +34,4 @@ services:
 volumes:
   querymind-data:
   pg-data:
+  qdrant-data:

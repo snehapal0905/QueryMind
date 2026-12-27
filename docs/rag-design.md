@@ -28,7 +28,8 @@ character-trigram features into 384 buckets) is used, so the project still runs.
 Qdrant in embedded mode (`QdrantClient(path=…)`), collection `querymind_knowledge__<embedder>`.
 Payload: `dataset_id`, `content_type`, `table_name`, `column_name`, `text`, metric SQL.
 Point IDs are `uuid5(dataset_id:text)`, so re-indexing is idempotent and examples de-duplicate.
-Set `QDRANT_URL` to use a Qdrant server instead.
+Set `QDRANT_URL` (and `QDRANT_API_KEY`) to use a Qdrant server instead, which several server processes can share. Searches
+there use a payload index on `dataset_id`.
 
 ## 5. Retrieval (`rag/retrieval.py`)
 1. **Dense**: cosine search in Qdrant, filtered by `dataset_id`.

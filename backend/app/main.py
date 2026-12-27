@@ -137,11 +137,12 @@ def limit_reached(_request: Request, exc: accounts.LimitReached) -> JSONResponse
 def health() -> dict:
     from app.llm import chat
     from app.llm import client as llm
+    from app.rag import vector_store
     from app.rag.embeddings import embedder_name
     models = chat.options()
     return {"status": "ok", "local_mode": settings.local_mode, "agent_model": models[0]["label"] if models else None,
             "llm": llm.model_name(), "llm_enabled": llm.is_available(),
-            "embedder": embedder_name(), "vector_store": "qdrant (local)",
+            "embedder": embedder_name(), "vector_store": "qdrant (server)" if vector_store.server_url() else "qdrant (local)",
             "sql_engine": "duckdb", "app_db": settings.sqlalchemy_url.split(":")[0]}
 
 

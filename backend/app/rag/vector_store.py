@@ -24,6 +24,10 @@ class _Lazy:
 models = _Lazy()
 
 
+def server_url() -> str:
+    return os.getenv("QDRANT_URL", "").strip()
+
+
 def _collection_name() -> str:
     slug = re.sub(r"[^a-z0-9]+", "_", get_embedder().name.lower()).strip("_")
     return f"querymind_knowledge__{slug}"
@@ -32,9 +36,9 @@ def _collection_name() -> str:
 @lru_cache(maxsize=1)
 def get_client():
     from qdrant_client import QdrantClient
-    url = os.getenv("QDRANT_URL")
+    url = server_url()
     if url:
-        client = QdrantClient(url=url)
+        client = QdrantClient(url=url, api_key=os.getenv("QDRANT_API_KEY", "").strip() or None, timeout=20)
     else:
         try:
             client = QdrantClient(path=str(settings.vector_dir))
@@ -47,7 +51,13 @@ def get_client():
             client = QdrantClient(":memory:")
     name = _collection_name()
     if not client.collection_exists(name):
-        client.create_collection(name, vectors_config=models.VectorParams(size=DIM, distance=models.Distance.COSINE))
+        try:
+            client.create_collection(name, vectors_config=models.VectorParams(size=DIM, distance=models.Distance.COSINE))
+        except Exception:  # another server process may have made it a moment ago
+            if not client.collection_exists(name):
+                raise
+    if url:  # every search filters by dataset; embedded Qdrant has no indexes
+        client.create_payload_index(name, field_name="dataset_id", field_schema=models.PayloadSchemaType.INTEGER)
     atexit.register(client.close)
     return client
 
