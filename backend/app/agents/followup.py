@@ -21,6 +21,7 @@ _TIME = re.compile(rf"\b(?:(?:in|for|during|since|after|before|until|from|betwee
 _TOP = re.compile(r"\b(?:the\s+)?(top|bottom)\s+(\d+|three|five|ten)\b", re.I)
 _AGG = re.compile(r"\b(?:the\s+)?(average|avg|mean|median|total|sum|maximum|max|minimum|min)\b", re.I)
 _NOT = re.compile(r"\b(?:excluding|exclude|except|without|not|other than|minus|leave out|remove)\b", re.I)
+_IT_MOVED = re.compile(r"\b(?:it|that|this) (grow|grew|increased?|change|changed)\b", re.I)
 _FILLER = re.compile(r"\b(?:for|in|the|of|only|just|on|with|please|and|as|a|an|me|mein|ka|ki|ke|se|wal[aei]|instead|too|also|then|now|from|to|show|split|"
                      r"those|these|that|this|it|value|values|people|customers?|orders? from)\b|[?.,!]", re.I)
 _MEASURES = {"revenue": r"(?:revenue|sales|turnover|income)", "number of orders": r"(?:number of |how many )?(?:orders|transactions)",
@@ -45,6 +46,8 @@ def merge(previous: str, text: str, profile: dict) -> str | None:
     rest, marked = text.lower().strip(" ?.!"), False
     if not rest:
         return None
+    if _IT_MOVED.search(rest) and (found := re.search("|".join(_MEASURES.values()), previous, re.I)):
+        return _IT_MOVED.sub(lambda m: f"{found[0]} {m[1]}", rest)  # "how much did it grow in 2024"
     if _OWN.match(rest):
         return None
     while m := _LEAD.match(rest):

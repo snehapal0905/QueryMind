@@ -7,6 +7,7 @@ only*; the Reviewer then checks that summary's numbers against the evidence.
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from app.agents.charts import chart_from_sql, charts_from_ml
@@ -38,12 +39,41 @@ def _show(name: str, v) -> str:
     return fmt(v)
 
 
+def _trend_findings(cols: list[str], rows: list[list]) -> list[dict]:
+    def name(row):
+        return str(row[0])[:{"year": 4, "month": 7, "quarter": 7}.get(cols[0], 10)] if cols[0] in GRAINS else row[0]
+
+    kind, value = cols[-1], cols[-2]
+    measure = (re.sub(r"_\d{4}$", "", value)).replace("_", " ")
+    known = [r for r in rows if r[-1] is not None]
+    if not known:
+        texts = ["There is nothing earlier in the data to compare with." if kind == "growth_pct" else "There are not enough periods for a moving average."]
+    elif kind == "running_total":
+        last = max(known, key=lambda r: str(r[0]))
+        texts = [f"The running total of {measure} reaches {fmt(last[-1])} by {name(last)}."]
+    elif kind == "moving_avg":
+        known.sort(key=lambda r: str(r[0]))
+        texts = [f"The moving average of {measure} goes from {fmt(known[0][-1])} in {name(known[0])} to {fmt(known[-1][-1])} in {name(known[-1])}."]
+    else:
+        up, down = max(known, key=lambda r: r[-1]), min(known, key=lambda r: r[-1])
+        first = known[0] if known[0] in (up, down) else up
+        texts = [f"{name(first)}: {measure} changed by {first[-1]:+.1f}% to {fmt(first[-2])}."]
+        if len(known) > 1:
+            other = down if first is up else up
+            texts.append(f"The {'weakest' if other is down else 'strongest'} change was {other[-1]:+.1f}% ({name(other)}).")
+            rose = sum(r[-1] > 0 for r in known)
+            texts.append(f"It rose in {rose} of {len(known)} comparisons.")
+    return [{"finding": t, "evidence": "SQL result", "source": "sql"} for t in texts]
+
+
 def sql_findings(question: str, final: dict) -> list[dict]:
     res = final["result"]
     cols, rows = res["columns"], res["rows"]
     out = []
     if not rows:
         return out
+    if cols[-1] in {"growth_pct", "running_total", "moving_avg"}:
+        return _trend_findings(cols, rows)
     if len(rows) == 1 and len(cols) == 3 and cols[-1] == "percent_of_total":
         out.append({"finding": f"{rows[0][0]} accounts for {rows[0][2]}% of total {cols[1].replace('_', ' ')} ({fmt(rows[0][1])}).",
                     "evidence": "SQL result", "source": "sql"})

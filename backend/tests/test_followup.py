@@ -31,6 +31,7 @@ SHOP = profile_dataframe(pd.DataFrame({
     ("revenue by region", "top 2", "top 2 revenue by region"),
     ("revenue by region", "but only toys in 2024", "revenue by region in 2024 for Toys"),
     ("revenue by region", "what about mumbai", "revenue by region for mumbai"),
+    ("revenue by region", "how much did it grow in 2024?", "how much did revenue grow in 2024"),
     ("average unit price by region", "why?", "what drives unit price"),
     ("revenue by region in 2024", "and unit price by category", "unit price in 2024 by category"),
 ])

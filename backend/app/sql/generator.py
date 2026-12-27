@@ -11,6 +11,7 @@ Two generators share one interface:
 from __future__ import annotations
 
 import re
+from datetime import date
 
 import sqlglot
 from sqlglot import exp
@@ -21,6 +22,7 @@ from app.rag.embeddings import tokenize
 from app.sql.conditions import date_conditions, flag_condition, numeric_conditions, value_conditions
 from app.sql.conditions import stem as _stem
 from app.sql import special
+from app.sql.trends import trend_sql
 from app.sql.phrasing import adapt, fix_spelling, not_understood, spelling_note, vocabulary
 
 SQL_SYSTEM = """You are QueryMind's SQL agent. Write ONE read-only DuckDB SQL query.
@@ -184,6 +186,8 @@ def _share_sql(table: str, measure: str, alias: str, group_dims: list[str], valu
 
 
 def rule_based_sql(question: str, table: str, profile: dict) -> dict:
+    if trend := trend_sql(adapt(question, profile), profile, lambda q: rule_based_sql(q, table, profile)):
+        return trend
     if two := _two_step_sql(question, table, profile):
         return two
     out = _rules_sql(question, table, profile)
@@ -338,6 +342,8 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     elif re.search(r"customers?|buyers?|clients?", q) and re.search(r"how many|number|count|unique", q) \
             and "customer_count" in metrics:
         measure, alias = metrics["customer_count"], "customers"
+    elif "customer_count" in metrics and re.match(r"\W*(?:(?:show|me|the|our|all|total|daily|weekly|monthly|yearly)\s+)*(?:customers|buyers|clients)\s+(?:by|per|in|for|from|each|during|with)\b", asked):
+        measure, alias = metrics["customer_count"], "customers"  # "customers by region"
     elif re.search(r"orders?|transactions?|purchases?", q) and "order_count" in metrics:
         measure, alias = metrics["order_count"], "orders"
     elif rate_col:
@@ -435,6 +441,10 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         notes.append("I could not match this question to the columns in your data, so this is only the row count. "
                      "Try naming a column, for example \"" + _example(numeric, dims) + "\".")
 
+    if alias == "row_count" and group_by and "order" in roles and (m := re.match(r"\W*(?:show (?:me )?)?(?:the )?(\w+)\s+(?:by|per)\b", asked)) \
+            and not re.match(r"(rows?|records?|entries|count|sales|data)$", m[1]):
+        notes.append(f"I could not tell what to calculate for \"{m[1]}\", so this counts rows.")
+
     if SHARE.search(q) and not rate_measured and not grain and (alias == "row_count" or re.match(r"(SUM|COUNT)\(", raw_measure)):
         shared = _share_sql(table, measure, alias, group_dims, value_where, flag_where + num_where + date_where, dims)
         if shared:
@@ -456,6 +466,11 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         sql += f"\nORDER BY {order}"
     elif having:
         notes.append("The condition on the total was not applied because the question does not name a group.")
+    if grain and dates and order.startswith(f"{grain} ") and not limit_match:
+        limit = 1000  # a series in date order is shown whole: 50 rows would be the first weeks of two years
+        span = next((c for c in cols if c["name"] == dates[0]), {})
+        if grain == "day" and not date_where and span.get("min") and (date.fromisoformat(span["max"][:10]) - date.fromisoformat(span["min"][:10])).days >= limit:
+            notes.append(f"Only the first {limit:,} rows are shown. Name a year to see the rest.")
     sql += f"\nLIMIT {limit}"
     expl = f"Computes {alias.replace('_', ' ')}" + (f" by {', '.join(group_dims)}" if group_dims else "") \
         + (f" per {grain}" if grain and dates else "") + (f" where {' and '.join(where)}" if where else "") \

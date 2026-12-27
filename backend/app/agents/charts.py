@@ -18,7 +18,7 @@ def chart_from_sql(result: dict, title: str) -> dict | None:
     if x is None:
         return None
     is_time = all(isinstance(r[x], str) and len(r[x]) >= 10 and r[x][4] == "-" for r in rows)
-    data = [{"x": (r[x][:10] if is_time else str(r[x])), "y": r[y]} for r in rows[:50]]
+    data = [{"x": (r[x][:10] if is_time else str(r[x])), "y": r[y]} for r in rows[:1000 if is_time else 50]]
     if is_time:
         data.sort(key=lambda d: d["x"])
     return {"type": "line" if is_time else "bar", "title": title, "x_label": cols[x], "y_label": cols[y], "data": data}

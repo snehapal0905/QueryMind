@@ -163,6 +163,10 @@ Two-step questions ("in the region with the highest revenue, which category sell
 also in Hinglish) are now answered: the first group is found in a subquery and the rest runs inside it. If one of the steps is not
 understood, the answer says so. The locked score did not change.
 
+Growth ("month over month revenue growth", "which region grew the most in 2024"), running totals and moving averages are answered
+too (`app/sql/trends.py`), checked against values worked out by hand in `tests/test_trends.py`. A missing month is not skipped over,
+and a first or last period that the data covers only in part is pointed out.
+
 ```bash
 python eval/run_accuracy.py --set dev2     # lists the failures; also --set dev
 python eval/run_accuracy.py --set locked   # totals only
