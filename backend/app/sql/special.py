@@ -98,6 +98,45 @@ def group_size(q: str) -> tuple[str, list[str]]:
     return q, []
 
 
+def _numeric_named(words: str, numeric: list[str]) -> str | None:
+    """The one numeric column that "math" or "years of experience" can mean."""
+    said = {w for w in re.findall(r"[a-z]+", words) if w not in {"of", "the", "their", "in"}}
+    full = [c for c in numeric if set(c.lower().split("_")) == said]
+    some = full or [c for c in numeric if said and said <= set(c.lower().split("_"))]
+    return some[0] if len(some) == 1 else None
+
+
+def column_against_column(q: str, numeric: list[str]) -> tuple[str, str]:
+    """"Scored more in math than in science" compares two columns of a row. -> (question left to parse, WHERE condition or "")."""
+    for m in re.finditer(r"\b(more|higher|better|less|lower|worse|fewer)\b(?: \w+)??(?: in| on)? ((?:\w+ ?){1,3}?) than (?:they (?:did|do) )?(?:in |on |their )?((?:\w+ ?){1,3}?)(?= by | in |[?.,]|\s*$)", q):
+        a, b = _numeric_named(m[2], numeric), _numeric_named(m[3], numeric)
+        if a and b and a != b:
+            return blank(q, *m.span()), f"{a} {'>' if m[1] in {'more', 'higher', 'better'} else '<'} {b}"
+    return q, ""
+
+
+def numeric_grouping(q: str, numeric: list[dict], dims: list[str]) -> tuple[str, str, str]:
+    """"Students by semester", "salary by years of experience". -> (question left to parse, column to split by, column too fine to split by)."""
+    if re.search(r"\b(?:top|bottom|highest|lowest|best|worst|rank\w*|most|least|sort\w*|order(?:ed)?)\b", q):
+        return q, "", ""  # "top students by math score" ranks
+    names = [c["name"] for c in numeric]
+    for m in re.finditer(r"\b(?:by|per|for each|each|and)\s+((?:[a-z]+\s?){1,3})", q):
+        words = m[1].split()
+        if any(words[0].rstrip("s") in (d.lower().split("_")[0].rstrip("s"), d.lower().split("_")[-1].rstrip("s")) for d in dims):
+            continue  # "by product category" is a category, whatever numbers are about products
+        for n in range(len(words), 0, -1):
+            col = _numeric_named(" ".join(words[:n]), names)
+            if not col or words[:n] in (["day"], ["week"], ["month"], ["quarter"], ["year"]):
+                continue
+            if m[0].startswith("and") and not re.search(r"\bby\b", q[:m.start()]):
+                break
+            end = m.start(1) + len(re.match(r"\s*".join(map(re.escape, words[:n])), m[1])[0])
+            if next(c for c in numeric if c["name"] == col).get("unique", 999) <= 100:
+                return blank(q, m.start(), end), col, ""
+            return blank(q, m.start(), end), "", col
+    return q, "", ""
+
+
 def weekend(q: str, dates: list[str]) -> tuple[str, list[str]]:
     if not dates or not (m := re.search(r"\b(?:on )?(?:the )?(weekends?|weekdays)\b", q)):
         return q, []
@@ -141,13 +180,13 @@ def doubts(q: str, sql: str, vocab: set[str]) -> list[str]:
         out.append("Your question excludes something (\"not\", \"no\" or \"without\"), but I could not turn that into a filter. This answer does not exclude anything.")
     if re.search(r"\b(average|avg|mean)\b", q) and not re.search(r"AVG\(|/ COUNT", sql):
         out.append("You asked for an average, but this is not one.")
-    if re.search(rf"(?<!at )\b(?:{_SUPERLATIVE})\b", q) and not re.search(r"GROUP BY|MAX\(|MIN\(", sql):
+    if re.search(rf"(?<!at )\b(?:{_SUPERLATIVE})\b", q) and not re.search(r"GROUP BY|MAX\(|MIN\(|OFFSET", sql):
         out.append("I could not work out what to rank, so this is one overall figure, not the highest or lowest.")
     if re.search(r"\b(revenue|sales|income|turnover|earnings?)\b", q) and not re.search(r"\b(?:SUM|AVG|MAX|MIN|MEDIAN)\(", sql):
         out.append("I found no price or amount to work out revenue from, so this counts rows instead.")
     if re.search(r"\b(?:percent\w*|share|proportion|fraction) of\b|% of\b", q) and not re.search(r"percent|_rate\b|_pct\b", sql):
         out.append("You asked for a percentage, but I could not work out what it is a part of, so this is not one.")
-    if MORE_BY.search(q) and "difference" not in sql:
+    if MORE_BY.search(q) and "difference" not in sql and not re.search(r"WHERE.* \w+ [<>] [a-z]", sql):
         out.append("I could not work out the difference you asked for.")
     for m in re.finditer(r"\b(new|repeat|returning|loyal|first[- ]time) (?:customers?|buyers?|clients?|users?|orders?)\b", q):
         if m[1] not in vocab:

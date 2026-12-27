@@ -187,6 +187,14 @@ def adapt(text: str, profile: dict) -> str:
             out = re.sub(r"\b(?:have |has )?(?:left|gone)\b(?: us\b)?", "churned", out, flags=re.I)
         if not re.search(r"\bchurn|\bleav", out, re.I):
             out = re.sub(r"\b(who|that|which)\s+(?:have\s+|has\s+|had\s+)?(?:stay(?:ed|s)?|remain(?:ed|s)?)\b", r"\1 have not churned", out, flags=re.I)
+    pay = [c["name"] for c in cols if c["semantic_type"] == "numeric" and re.search(r"(^|_)(salary|wages?|ctc|pay)(_|$)", c["name"].lower())]
+    if len(pay) == 1:
+        said = pay[0].replace("_", " ")
+        out = re.sub(r"\b(highest|lowest|best|most|least|worst)[- ]paid (\w+)", lambda m: f"which {m[2]} has the {'lowest' if m[1].lower() in {'lowest', 'least', 'worst'} else 'highest'} {said}", out, flags=re.I)
+        out = re.sub(r"\b(?:earn(?:s|ing|ed)?|(?:is|are|get|gets|getting) paid|paid)(?= (?:more|less|over|above|below|under|at least|between)\b)", f"with {said}", out, flags=re.I)
+    kinds = {w: str(v["value"]) for c in cols if c["semantic_type"] in {"categorical", "boolean"} and c.get("unique", 9) <= 3 for v in c.get("top_values") or []
+             for w in (str(v["value"]).lower(), str(v["value"]).lower() + "ure", str(v["value"]).lower() + "ing")}
+    out = re.sub(r"\b(\w+) (?:percentage|percent|rate)\b", lambda m: f"percentage of rows that are {kinds[m[1].lower()]}" if m[1].lower() in kinds else m[0], out, flags=re.I)
     tenure = [c["name"] for c in cols if c["semantic_type"] == "numeric" and "tenure" in c["name"].lower()]
     if len(tenure) == 1:
         out = re.sub(r"\b(longest|shortest)\b(?: (?:time|period|stretch))?(.*?)\b(?:been with us|stay(?:ed)?(?: with us)?|with us)\b(?: in (?:months|years|days))?",
@@ -197,6 +205,7 @@ def adapt(text: str, profile: dict) -> str:
                     and _MONEY.search(c["name"])), None)
     if monthly:
         said = monthly.replace("_", " ")
+        out = re.sub(r"\b(?:pay|spend)s?\s+(?=(?:more|less)\s+than\s+[a-z])", f"have {said} ", out, flags=re.I)  # "pay more than people who stay"
         out = re.sub(r"\b(?:pays?|paying|spends?|billed)\s+(?:us\s+)?(?:each|every|per|a)\s+month\b", said, out, flags=re.I)
         out = re.sub(r"\b(?:bills?|fees?|charges?|payments?)\s+(?:per|a|each|every)\s+month\b|\bmonthly\s+(?:bills?|fees?|payments?)\b", said, out, flags=re.I)
     if any(re.search(r"(^|_)(customer|client|user)_?id$", c["name"].lower()) for c in cols) and not re.search(r"\brate\b|percent|%|share", out, re.I):
@@ -217,5 +226,8 @@ def not_understood(question: str, profile: dict) -> list[str]:
     known = vocabulary(profile) | PARSER_WORDS | _ORDINARY | _CHATTY
     if any(_CHURN.match(c["name"]) for c in profile["column_profiles"]):
         known |= {"leave", "leaving", "left", "quit", "cancel", "cancelled"}
+    for c in profile["column_profiles"]:
+        if c["semantic_type"] == "datetime":  # joining_date: "joined", "join"
+            known |= {w[:-3] for w in c["name"].lower().split("_") if w.endswith("ing") and len(w) > 5}
     words = re.findall(r"(?<![\w'])[a-z]{3,}(?![\w'])", question.lower().replace("_", " "))
     return list(dict.fromkeys(w for w in words if not _known(w, known) and not (w.endswith("ly") and len(w) > 5 and w not in _NOT_FILLER)))

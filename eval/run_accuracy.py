@@ -82,13 +82,16 @@ for q in json.loads((ROOT / f"eval/accuracy_{args.set}.json").read_text(encoding
     text = final["text"]
     shown = re.split(r"(?m)^> |\n\n\*", text)[0]
     warned = bool(WARN.search(text)) or bool(final.get("unsupported")) or final["type"] == "error"
+    ran = next((e["result"].get("sql") or e["name"] for e in reversed(events) if e["type"] == "tool_result" and isinstance(e.get("result"), dict)), "")
     if gold is None:
         right = warned
     elif isinstance(gold, str):
         others = []
         if m := re.match(r'SELECT ("?[\w ]+"?) FROM (\w+)', sql):
             others = [str(r[0]) for r in catalog.execute(db, f"SELECT DISTINCT {m[1]} FROM {m[2]} WHERE {m[1]} IS NOT NULL")["result"]["rows"]]
-        right = first_named(gold, others, shown)
+        # Keeping only the rows with the right value names it without having compared anything.
+        assumed = re.search(rf"WHERE[^;]*= '{re.escape(gold)}'", str(ran), re.I | re.S) is not None
+        right = first_named(gold, others, shown) and not assumed
     else:
         right = number_in(float(gold), shown)
     verdict = "right" if right else "warned" if warned else "misleading"
@@ -96,7 +99,6 @@ for q in json.loads((ROOT / f"eval/accuracy_{args.set}.json").read_text(encoding
     cautious += right and warned and gold is not None
     by_kind.setdefault(q["kind"], Counter())[verdict] += 1
     if args.set != "locked" and (args.all or not right or warned and gold is not None):
-        ran = next((e["result"].get("sql") or e["name"] for e in reversed(events) if e["type"] == "tool_result" and isinstance(e.get("result"), dict)), "")
         print(f"[{q['id']} {verdict}] {q['question']}\n   gold: {gold}\n   said: {text[:700]!r}\n   ran:  {' '.join(str(ran).split())[:300]}")
 print(json.dumps({"set": args.set, "model": args.model, **tally, "total": sum(tally.values()), "cautious": cautious,
                   "by_kind": {k: dict(v) for k, v in by_kind.items()}}))

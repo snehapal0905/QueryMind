@@ -137,10 +137,10 @@ does not count as a warning.
 | **Locked, before the first round** | **12/30** | 5 | 13 |
 | **Locked, after the first round** | **18/30** | 6 | 6 |
 | **Locked, after the second round** | **19/30** | 8 | 3 |
-| **Locked, now** | **23/30** | 4 | 3 |
+| **Locked, now** | **25/30** | 3 | 2 |
 
 Quote the locked row. The dev rows were tuned against. The same author wrote all sets, so real users will probably score
-lower than 77%, and 30 questions is a small sample. The locked failures were not read; if they ever are, write a new set.
+lower than 83%, and 30 questions is a small sample. The locked failures were not read; if they ever are, write a new set.
 The very first locked row was scored before spelling notes stopped counting as warnings. Three dev2 entries were corrected
 after the first run: a wrong label in one gold query, a question whose answer was a three-way tie, and negative numbers in the scorer.
 
@@ -170,10 +170,17 @@ and a first or last period that the data covers only in part is pointed out.
 A further set of 21 questions was written with gold SQL before the code (`tests/test_grouped.py`): two groupings, the best few in each
 group, standard deviation, percentiles, correlation, repeat customers. All 21 failed at first, many with no warning: "revenue by region
 and category" left out the category, and "revenue from March to May 2024" gave May only. All pass now. They were used for tuning,
-so they do not measure accuracy; the locked score, 23 of 30, is the one to quote.
+so they do not measure accuracy; the locked score is the one to quote.
 
 Trying the suggested next questions turned up more silent faults, now fixed with gold tests: "orders above 5000" ignored the 5000, and
 "what percentage of orders in West are paid by UPI" gave a count. That took the locked score from 22 to 23.
+
+Student and staff tables (`tests/test_other_tables.py`, 25 questions with gold SQL): "how many employees left" returned everyone,
+"second highest salary" the highest, "students by semester" added up semester numbers, and "managers in IT" ignored IT, all with no
+warning. Fixing these took the locked score from 23 to 25.
+
+The scorer became stricter here. One dev2 answer had been marked right although the query had only kept the rows with the right value
+and counted them; that no longer counts, and the question is now answered properly. The locked totals are the same under both scorers.
 
 ```bash
 python eval/run_accuracy.py --set dev2     # lists the failures; also --set dev

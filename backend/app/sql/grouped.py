@@ -61,7 +61,7 @@ def top_each_sql(q: str, metrics: set[str], rules: Callable[[str], dict]) -> dic
         return None
     stem = outer.lower().split()[-1][:4]
     outer_col = next((x for x in names[:2] if stem in x.lower()), None)
-    if outer_col is None:
+    if outer_col is None or inner[:3].lower() not in names[0 if names[1] == outer_col else 1].lower() and not re.search(r"name$", names[0 if names[1] == outer_col else 1].lower()):
         return None
     inner_col = names[1] if names[0] == outer_col else names[0]
     tree.set("order", None)

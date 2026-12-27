@@ -178,8 +178,12 @@ def flag_condition(q: str, column: str, positive: str, words: str) -> str | None
     return None
 
 
-def value_conditions(q: str, cols: list[dict], skip: set[str]) -> list[str]:
-    """Category values named in the question; several values of one column are combined."""
+_SHORT_WORDS = {"it", "is", "in", "on", "at", "to", "of", "or", "no", "so", "us", "me", "my", "we", "he", "as", "an", "am", "be", "by", "do", "go", "if", "up", "ok"}
+
+
+def value_conditions(q: str, cols: list[dict], skip: set[str], typed: str = "") -> list[str]:
+    """Category values named in the question; several values of one column are combined. `typed` is the question as it was
+    written: "managers in IT" names a department, "is it" does not."""
     out = []
     for c in cols:
         if c["name"] in skip or c["semantic_type"] not in {"categorical", "boolean"}:
@@ -191,6 +195,9 @@ def value_conditions(q: str, cols: list[dict], skip: set[str]) -> list[str]:
                 m = re.search(rf"\b{re.escape(val.lower())}(?:s|ed)?(?!\w)", q)
             else:  # "section B": a short value counts only right after its column's name
                 m = re.search(rf"\b{re.escape(c['name'].lower().split('_')[-1])}\s+{re.escape(val.lower())}(?!\w)", q)
+                if not m and len(val) == 2 and val.isalpha() and val.isupper() and (
+                        val.lower() not in _SHORT_WORDS or not typed.isupper() and re.search(rf"\b{val}\b", typed)):
+                    m = re.search(rf"\b{val.lower()}\b", q)
             if m:
                 negated = re.search(r"\b(not|except|excluding|without|other than)\s+(the\s+|for\s+|in\s+)?$", q[:m.start()])
                 (drop if negated else keep).append("'" + val.replace("'", "''") + "'")
