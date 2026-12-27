@@ -56,7 +56,7 @@ def _thing(key: str, table: str) -> str:
 def stars(db: Session) -> list[Star]:
     """Every table that others can be attached to, the one with most lookups first."""
     cat = catalog.tables(db)
-    key = tuple(sorted((n, d.id, d.file_path, d.rows) for n, d in cat.items()))
+    key = tuple(sorted((n, d.id, d.file_path, d.rows, str(d.created_at)) for n, d in cat.items()))
     links = _links.get(key)
     if links is None:
         links = catalog.relationships(db) if len(cat) > 1 else []

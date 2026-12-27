@@ -25,6 +25,9 @@ It runs on your computer, **with no API key**. Use it in four ways, all sharing 
 | **Terminal** | `querymind chat`, or `querymind report data.csv` for a finished report |
 | **REST API** | `http://localhost:8000/docs` |
 
+Files are read as people keep them: title rows above the header, "₹1,20,000", "85%", day-first dates, a total row at the end.
+Every change made while reading is listed on the dataset's page, and the original file is kept.
+
 Choose the model that drives it: a free local one through [Ollama](https://ollama.com) (your data stays on your
 computer), Claude, OpenAI or any compatible server, Groq, Gemini, or the built-in rules with no AI model. The built-in rules also follow a conversation: after "revenue by region" you can say "what about 2024", "only Electronics" or "month wise". They answer growth, running total and moving average questions too, and join linked files by themselves ("revenue by category" over orders and products).
 

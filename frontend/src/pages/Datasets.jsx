@@ -54,6 +54,13 @@ function ProfileView({ profile }) {
         <Stat label="Missing cells" value={`${profile.missing_cells_pct}%`} />
         <Stat label="Duplicate rows" value={profile.duplicate_rows.toLocaleString()} />
       </div>
+      {profile.read_notes?.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <div className="font-semibold">Changed while reading your file</div>
+          <ul className="mt-1 list-disc space-y-1 pl-5">{profile.read_notes.map((n) => <li key={n}>{n}</li>)}</ul>
+          <p className="mt-2 text-xs">Your original file is kept as you uploaded it. If something here is wrong, correct the file and upload it again.</p>
+        </div>
+      )}
       <div className="card overflow-x-auto">
         <table className="min-w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">

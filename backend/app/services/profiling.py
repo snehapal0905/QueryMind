@@ -22,7 +22,7 @@ def semantic_type(series: pd.Series, name: str) -> str:
     if lname == "id" or lname.endswith(("_id", "uuid")) or (lname.endswith(ID_HINTS) and nunique > 0.5 * n):
         return "identifier"
     if pd.api.types.is_numeric_dtype(series):
-        if nunique == 2:
+        if nunique == 2 and set(series.dropna().unique()) <= {0, 1, 2}:  # not a fee of 45000 or 50000
             return "boolean"
         return "numeric"
     if nunique <= 2:

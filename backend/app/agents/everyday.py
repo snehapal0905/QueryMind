@@ -79,6 +79,8 @@ def about(name: str, ds: Dataset) -> str:
                                               + (", …" if c["unique"] > 4 else "") + ")" for c in g[:8]))
     lines.append("- " + missing(ds))
     lines.append(f"- Duplicate rows: {(ds.profile.get('duplicate_rows') or 0):,}")
+    if notes := ds.profile.get("read_notes"):
+        lines.append("- Changed while reading the file: " + " ".join(notes[:6]))
     return "\n".join(lines)
 
 

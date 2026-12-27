@@ -12,7 +12,6 @@ import json
 import re
 import threading
 import time
-import warnings
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +21,7 @@ import pandas as pd
 import pyarrow as pa
 
 from app.config import settings
+from app.services import tidy
 
 ALLOWED_EXTENSIONS = {".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xlsx", ".xls", ".parquet"}
 
@@ -65,25 +65,6 @@ def safe_column_names(columns) -> list[str]:
     return out
 
 
-def _read_csv(path: Path) -> pd.DataFrame:
-    """CSV in UTF-8 or Windows encoding (Excel's default), separated by comma, semicolon or tab."""
-    encoding = "utf-8"
-    try:
-        df = pd.read_csv(path)
-    except UnicodeDecodeError:
-        encoding = "cp1252"
-        try:
-            df = pd.read_csv(path, encoding=encoding)
-        except UnicodeDecodeError:
-            encoding = "latin-1"
-            df = pd.read_csv(path, encoding=encoding)
-    if len(df.columns) == 1:
-        sep = next((s for s in (";", "\t") if s in str(df.columns[0])), None)
-        if sep:
-            df = pd.read_csv(path, sep=sep, encoding=encoding)
-    return df
-
-
 def _read_json(path: Path) -> pd.DataFrame:
     """A list of records, one record per line, or an object that holds one list of records
     (the usual shape of an API response). Nested objects become columns such as address_city."""
@@ -109,30 +90,23 @@ def _read_json(path: Path) -> pd.DataFrame:
     return df
 
 
-def read_file(path: Path) -> pd.DataFrame:
+def read_file(path: Path, notes: list[str] | None = None) -> pd.DataFrame:
+    """`notes` collects what was changed or left out while reading, for the person."""
+    notes = [] if notes is None else notes
     ext = path.suffix.lower()
-    if ext == ".csv":
-        df = _read_csv(path)
-    elif ext == ".tsv":
-        df = pd.read_csv(path, sep="\t")
+    if ext in {".csv", ".tsv"}:
+        df = tidy.read_csv(path, notes, "\t" if ext == ".tsv" else None)
     elif ext in {".json", ".jsonl", ".ndjson"}:
         df = _read_json(path)
     elif ext in {".xlsx", ".xls"}:
-        df = pd.read_excel(path)
+        df = tidy.read_excel(path, notes)
     elif ext == ".parquet":
         df = pd.read_parquet(path)
     else:
         raise ValueError(f"Unsupported file type: {ext}")
+    semicolon = df.attrs.pop("semicolon", False)
     df.columns = safe_column_names(df.columns)
-    # Parse obvious date columns so DuckDB gets real DATE/TIMESTAMP types.
-    for col in df.columns:
-        if not pd.api.types.is_numeric_dtype(df[col]) and not pd.api.types.is_datetime64_any_dtype(df[col]) and re.search(r"date|time|day|month", col, re.I):
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", UserWarning)  # "Sat", "Sun" in a column called day
-                parsed = pd.to_datetime(df[col], errors="coerce")
-            if parsed.notna().mean() > 0.9:
-                df[col] = parsed
-    return df
+    return tidy.tidy(df, notes, semicolon)
 
 
 def to_parquet(df: pd.DataFrame, dest: Path) -> Path:

@@ -34,8 +34,7 @@ def db(tmp_path_factory, client):
         made.append(datasets.ingest_file(session, folder / f"{name}.csv", f"{name}.csv", index=False))
     yield session
     for ds in made:
-        session.delete(ds)
-    session.commit()
+        datasets.delete_dataset(session, ds, indexed=False)
     session.close()
 
 
@@ -90,8 +89,7 @@ def test_a_shared_column_name_alone_is_not_a_link(client, tmp_path):
         made.append(datasets.ingest_file(session, tmp_path / f"{name}.csv", f"{name}.csv", index=False))
     assert joined.answer(session, "average minutes by kind", "zvisits") is None  # 6 of 7 visits have no place
     for ds in made:
-        session.delete(ds)
-    session.commit()
+        datasets.delete_dataset(session, ds, indexed=False)
     session.close()
 
 
