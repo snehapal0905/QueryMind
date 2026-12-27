@@ -215,11 +215,40 @@ model answered 33.5%. The table was not rerun.
 | Classification | churn (`churn`) | Logistic Regression chosen by 5-fold CV F1 (0.578 vs 0.0 baseline). Test: F1 0.566, recall 0.728, ROC-AUC 0.785. Top drivers: tenure_months, contract, monthly_charges |
 | Regression | retail (`unit_price`) | XGBoost: R² 0.885, MAE 23.8, RMSE 45.7. Top driver: product_category |
 | Anomaly detection | retail | 24 of the 25 highest-scoring rows are among the 40 injected anomalies |
-| Forecasting | retail monthly revenue, 3-month holdout | Seasonal naive MAE 12,003 vs naive 41,125 and Holt-Winters 38,814 |
+| Forecasting | retail monthly revenue, 3 months ahead, 8 tests on the past | Seasonal naive MAE 14,451 (6.8%) vs naive 23,399 and Holt-Winters 21,418 |
 | Clustering | churn (tenure, charges, tickets) | k = 6 chosen by silhouette 0.286 |
 
 Logistic regression winning on churn is expected: the synthetic churn label was generated from a
 logistic model, and the comparison correctly detects that.
+
+## Real public data
+`python eval/run_real.py` uses datasets that ship with scikit-learn and statsmodels, so nothing is downloaded.
+
+Forecasts: from 8 points in each series the app sees only the past, and its forecast is compared with what came next.
+"Naive" repeats the last value.
+
+| Series | Ahead | MAE | Naive MAE | Against naive | Inside the range |
+|---|---|---|---|---|---|
+| CO2 at Mauna Loa | 6 months | 0.305 | 2.852 | +89% | 96% |
+| Sea temperature (El Nino) | 6 months | 0.948 | 2.369 | +60% | 75% |
+| US consumption | 4 quarters | 60.171 | 109.938 | +45% | 84% |
+| US unemployment | 4 quarters | 0.76 | 0.725 | -5% | 81% |
+| US inflation | 4 quarters | 2.523 | 2.473 | -2% | 91% |
+
+The app is much better where there is a season or a trend. On unemployment and inflation it is slightly worse than
+repeating the last value. Over all 192 forecast values, 85% fell inside the likely range, so read it as "usually",
+not as a guarantee.
+
+Models: the score on held-out rows. These sets are small and well known, so they show that the pipeline works, not that it is special.
+
+| Data | Rows | Chosen model | Score | Baseline |
+|---|---|---|---|---|
+| Breast cancer | 569 | Logistic Regression | accuracy 0.974 | 0.632 |
+| Wine | 178 | Random Forest | accuracy 1 | 0.389 |
+| Iris | 150 | Logistic Regression | accuracy 0.933 | 0.333 |
+| Diabetes progression | 442 | Linear Regression (Ridge) | mae 42.8 | 64 |
+
+The check for inputs that give the answer away raised no false alarm on these four.
 
 ## Agent evaluation
 Tracked per run in `agent_runs` and shown on *Agent Activity*: completion rate, steps per run,

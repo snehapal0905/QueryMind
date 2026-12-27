@@ -36,6 +36,6 @@
 
 ## Next ideas
 * Connect a key and publish `--llm` evaluation numbers next to the rule-based ones.
-* Run the harness on Kaggle Telco Churn / Credit Card Fraud and report real-data results.
+* Run the harness on Kaggle Telco Churn / Credit Card Fraud. (Real data that ships with scikit-learn and statsmodels is done: `eval/run_real.py`.)
 * Payments for the student and pro plans.
 * A small embedding fine-tune. (Cross-encoder re-ranking was replaced by schema links, which fixed the wide-table test.)

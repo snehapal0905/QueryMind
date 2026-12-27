@@ -10,7 +10,7 @@ algorithms compute; the results carry their metrics and the reason a model was c
 | "What drives unit price?" | regression | numeric target named in the question |
 | "Find unusual transactions" | anomaly detection | — |
 | "Segment customers" | clustering | — |
-| "Predict next 3 months revenue" | forecasting | measure from the metric layer + date column |
+| "Predict next 3 months revenue" | forecasting | measure, filters and group read by the SQL rules + date column |
 
 Problem type is then confirmed from the data: a non-numeric or low-cardinality target is
 classification, otherwise regression.
@@ -43,10 +43,23 @@ K-Means for k = 2…8; k chosen by silhouette score (on a 3,000-row sample), Dav
 reported. Each cluster is labelled by the features whose mean deviates most from the overall mean
 (e.g. "high monthly_charges, low tenure_months"). A 2-D PCA projection is returned for plotting.
 
-## Forecasting (`ml/forecasting.py`)
-Aggregate to month (or week/quarter) → hold out the last *h* periods (time-based, never shuffled) →
-compare Naive, Seasonal naive, Holt-Winters and SARIMA(1,1,1)(0,1,1,s) (seasonal models only with ≥ 2
-full seasons) → lowest holdout MAE wins → refit on all data → forecast with a ±1.96·RMSE band.
+## Inputs that give the answer away (`ml/giveaway.py`)
+After training, each input is tried alone against the target, and pairs of numbers are tried as sums, differences, products and
+ratios. A column that settles the target (a refund filled in after a customer left) or was worked out from it (total ÷ months = monthly
+charge) is named, with the model's score without it. The model is still saved: only a person knows what is known on the day of prediction.
+
+## Decision tree (`ml/tree.py`)
+One tree of depth 3, written as rules. Rule counts come from all rows, so they can be checked with a filter; the score comes from
+20% held-out rows. Giveaway inputs are left out and named.
+
+## Forecasting (`ml/forecasting.py`, `sql/series.py`)
+The forecasting words are taken out of the question and the ordinary SQL rules read the rest, so measures, filters and one group work.
+Unclear questions are refused. Unfinished first and last periods are found from the dates and left out.
+
+The methods (Naive, average of the last 3, Seasonal naive, Holt-Winters with and without seasons, SARIMA, and the average of them) forecast from
+up to 8 earlier points in time. The lowest average error wins, and the result is refitted on all data. How far the tests look ahead does
+not depend on the question. The range is the root mean squared error of those tests per step, times 2 to 3 (more when there are few tests), and
+widens with distance.
 
 ## Experiment tracking
 Every run is stored in `ml_experiments` (task, target, model, metrics) and listed in the ML Lab.

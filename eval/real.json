@@ -1,0 +1,96 @@
+{
+ "forecasts": [
+  {
+   "series": "CO2 at Mauna Loa",
+   "points": 8,
+   "steps": 6,
+   "mae": 0.305,
+   "naive_mae": 2.852,
+   "better_than_naive_pct": 89.3,
+   "error_pct": 0.1,
+   "inside_range_pct": 95.8
+  },
+  {
+   "series": "Sea temperature (El Nino)",
+   "points": 8,
+   "steps": 6,
+   "mae": 0.948,
+   "naive_mae": 2.369,
+   "better_than_naive_pct": 60.0,
+   "error_pct": 4.1,
+   "inside_range_pct": 75.0
+  },
+  {
+   "series": "US consumption",
+   "points": 8,
+   "steps": 4,
+   "mae": 60.171,
+   "naive_mae": 109.938,
+   "better_than_naive_pct": 45.3,
+   "error_pct": 1.1,
+   "inside_range_pct": 84.4
+  },
+  {
+   "series": "US unemployment",
+   "points": 8,
+   "steps": 4,
+   "mae": 0.76,
+   "naive_mae": 0.725,
+   "better_than_naive_pct": -4.8,
+   "error_pct": 11.0,
+   "inside_range_pct": 81.2
+  },
+  {
+   "series": "US inflation",
+   "points": 8,
+   "steps": 4,
+   "mae": 2.523,
+   "naive_mae": 2.473,
+   "better_than_naive_pct": -2.0,
+   "error_pct": 68.2,
+   "inside_range_pct": 90.6
+  }
+ ],
+ "models": [
+  {
+   "data": "Breast cancer",
+   "rows": 569,
+   "task": "classification",
+   "best_model": "Logistic Regression",
+   "metric": "accuracy",
+   "score": 0.9737,
+   "baseline": 0.6316,
+   "giveaway": null
+  },
+  {
+   "data": "Wine",
+   "rows": 178,
+   "task": "classification",
+   "best_model": "Random Forest",
+   "metric": "accuracy",
+   "score": 1.0,
+   "baseline": 0.3889,
+   "giveaway": null
+  },
+  {
+   "data": "Iris",
+   "rows": 150,
+   "task": "classification",
+   "best_model": "Logistic Regression",
+   "metric": "accuracy",
+   "score": 0.9333,
+   "baseline": 0.3333,
+   "giveaway": null
+  },
+  {
+   "data": "Diabetes progression",
+   "rows": 442,
+   "task": "regression",
+   "best_model": "Linear Regression (Ridge)",
+   "metric": "mae",
+   "score": 42.812,
+   "baseline": 64.0065,
+   "giveaway": null
+  }
+ ]
+}
