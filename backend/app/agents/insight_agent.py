@@ -136,6 +136,8 @@ def ml_findings(ml: dict) -> tuple[list[dict], list[str], list[str]]:
             metric_txt = f"R² {fmt(m['r2'])}, MAE {fmt(m['mae'])}, RMSE {fmt(m['rmse'])}"
         findings.append({"finding": f"Best model for {p['target']}: {p['best_model']} ({metric_txt} on held-out test data).",
                          "evidence": p["selection_reason"], "source": "ml"})
+        if p.get("giveaway"):
+            findings.append({"finding": p["giveaway"]["text"], "evidence": "each input tried alone and in pairs against the target", "source": "ml"})
         drivers = [f["feature"] for f in p["feature_importance"][:3] if (f["importance"] or 0) > 0]
         if drivers:
             findings.append({"finding": f"Strongest drivers of {p['target']}: {', '.join(drivers)}.",

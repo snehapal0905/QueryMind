@@ -23,8 +23,21 @@ def train_model(ctx: ToolContext, dataset: DatasetRef,
     ctx.charts += charts_from_ml({"prediction": res})
     return {"model_id": model.id, "task": res["task"], "best_model": res["best_model"], "why": res["selection_reason"],
             "test_metrics": res["best_metrics"], "calibration": res["calibration"], "positive_class": res["positive_class"],
+            **({"warning": res["giveaway"]["text"]} if res["giveaway"] else {}),
             "top_features": res["feature_importance"][:6], "rows_used": res["rows_used"],
             "leaderboard": [{"model": m["model"], "cv": m["cv_score"], **m["test_metrics"]} for m in res["models"]]}
+
+
+@tool()
+def decision_tree(ctx: ToolContext, dataset: DatasetRef,
+                  target: Annotated[str, Field(description="Column to explain or predict")],
+                  depth: Annotated[int, Field(ge=1, le=5, description="Questions asked in a row")] = 3) -> dict:
+    """Grow one small decision tree and return it as readable rules, with its score on held-out rows. Use it when the rules themselves are wanted; train_model usually predicts better."""
+    from app.ml import tree
+    _, ds, df = frame(ctx, dataset)
+    if target not in df.columns:
+        raise ToolError(f"Unknown column '{target}'. Columns: {', '.join(df.columns)}.")
+    return tree.grow(df, ds.profile, target, depth)
 
 
 @tool(risk="write")

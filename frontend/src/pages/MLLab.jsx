@@ -37,6 +37,7 @@ function Prediction({ dataset, profile }) {
       {r && (
         <>
           <Reason text={r.selection_reason} />
+          {r.giveaway && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><b>Check this first:</b> {r.giveaway.text}</div>}
           <div className="grid gap-3 sm:grid-cols-4">
             <Stat label="Problem type" value={r.task} hint={`${r.rows_used.toLocaleString()} rows · ${r.features.length} features`} />
             <Stat label="Best model" value={r.best_model.split(' (')[0]} />

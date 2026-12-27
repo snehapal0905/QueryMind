@@ -16,7 +16,7 @@ QueryMind plans the analysis, retrieves the relevant schema (RAG), writes SQL an
 trains and compares ML models when needed, and explains the result. **Every number in an answer is
 checked against the query or model output before you see it.**
 
-It runs on your computer, **with no API key**. Use it in four ways, all sharing one set of 33 tools:
+It runs on your computer, **with no API key**. Use it in four ways, all sharing one set of 34 tools:
 
 | | |
 |---|---|
@@ -24,6 +24,9 @@ It runs on your computer, **with no API key**. Use it in four ways, all sharing 
 | **MCP server** | use the same tools from Claude Desktop, Claude Code, Cursor, VS Code and other MCP apps |
 | **Terminal** | `querymind chat`, or `querymind report data.csv` for a finished report |
 | **REST API** | `http://localhost:8000/docs` |
+
+Models come with a check for inputs that give the answer away: if a score is too good to be true, it says which column to doubt and what
+the score is without it. Ask "build a decision tree" for rules you can read, or "how accurate is the model" for the score in plain words.
 
 Files are read as people keep them: title rows above the header, "₹1,20,000", "85%", day-first dates, a total row at the end. Every sheet of an Excel workbook becomes its own dataset.
 Every change made while reading is listed on the dataset's page, and the original file is kept.

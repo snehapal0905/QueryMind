@@ -23,9 +23,14 @@ PATTERNS = {
 }
 
 
+MODEL = r"\b(?:build|train|make|create|fit|develop)\b.*\b(?:model|classifier|random forest|xgboost|(?:logistic|linear) regression|neural network)\b"
+
+
 def detect_tasks(question: str) -> list[str]:
     q = question.lower()
     tasks = [t for t, pat in PATTERNS.items() if re.search(pat, q)]
+    if "prediction" not in tasks and re.search(MODEL, q):
+        tasks.append("prediction")
     if "forecasting" in tasks and "prediction" in tasks:
         tasks.remove("prediction")
     return tasks

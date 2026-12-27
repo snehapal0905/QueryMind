@@ -459,6 +459,7 @@ def _other_reading(ranked: list, open_id: int | None) -> str:
 
 
 _HOW = {
+    "decision_tree": "At each step the tree picks the one question that separates the answers best, then repeats inside each part. A common mistake is to let it grow deep: it then fits this data and fails on new rows.",
     "test_relationship": "The test compares what you see with what chance alone would give, and the effect size says how big it is. A common mistake is to read \"related\" as \"causes\".",
     "find_drivers": "Every column is split into groups and tested, and the p-values are adjusted because many columns are tried. A common mistake is to act on the top column as if it were the cause.",
     "rank_at_risk": "A model learns from rows where the answer is known. Each row is then scored by a copy that never saw it. A common mistake is to trust the exact percentage: use the order.",
@@ -560,6 +561,7 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         talk = f"**{name}**: " + everyday.missing(ds)
     if talk is None and re.search(r"\b(delete|remove)\b.*\b(dataset|file|table)\b", q):
         talk = f"To delete **{name}**, open it on the Datasets page and choose Remove. I do not delete data from a chat in this mode."
+    talk = talk or everyday.model_quality(run.db, q, ds) or everyday.cannot(q, name, ds)
     if talk:
         yield run._emit({"type": "message", "text": talk, "unsupported": []})
         yield run._status("idle")

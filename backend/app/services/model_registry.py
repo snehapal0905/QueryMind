@@ -41,7 +41,7 @@ def train(db: Session, ds: Dataset, target: str, name: str | None = None, featur
               "classes": res["classes"], "positive_class": res["positive_class"], "why": res["selection_reason"],
               "top_features": res["feature_importance"][:8],
               "leaderboard": [{"model": m["model"], "cv_score": m["cv_score"], **m["test_metrics"]} for m in res["models"]],
-              "cv_metric": res["cv_metric"]})
+              "cv_metric": res["cv_metric"], "giveaway": res["giveaway"], "test_rows": res["test_rows"]})
     db.add(model)
     db.flush()
     joblib.dump(bundle, _path(model.id), compress=3)

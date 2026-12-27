@@ -28,7 +28,8 @@ def run_prediction(db, ds: Dataset, target: str, features: list[str] | None = No
         raise ValueError(f"Unknown target column '{target}'. Choose one of: {', '.join(names)}.")
     res = supervised.train_and_compare(_df(ds), ds.profile, target, features)
     _record(db, ds, res["task"], target, res["best_model"], res["best_metrics"],
-            {"models": res["models"], "selection_reason": res["selection_reason"]})
+            {"models": res["models"], "selection_reason": res["selection_reason"], "positive_class": res["positive_class"],
+             "giveaway": res["giveaway"], "test_rows": res["test_rows"]})
     return res
 
 

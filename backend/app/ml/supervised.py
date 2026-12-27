@@ -14,6 +14,7 @@ import time
 
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor, HistGradientBoostingClassifier, \
     HistGradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor, StackingClassifier, \
@@ -25,6 +26,7 @@ from sklearn.metrics import accuracy_score, f1_score, mean_absolute_error, preci
 from sklearn.model_selection import KFold, StratifiedKFold, cross_val_predict, cross_val_score, train_test_split
 from sklearn.pipeline import Pipeline
 
+from app.ml import giveaway
 from app.ml.preprocessing import as_object, build_preprocessor, sample, usable_features
 
 try:  # optional
@@ -118,6 +120,26 @@ def _reference(X: pd.DataFrame, numeric: list[str], categorical: list[str]) -> d
     return ref
 
 
+def _without_giveaway(df, y_raw, numeric, categorical, problem, best, X_tr, X_te, y_tr, y_te) -> dict | None:
+    """Inputs that give the answer away, and what the best model scores on the same test rows without them."""
+    found = giveaway.find(df[numeric + categorical], y_raw, numeric, categorical, problem)
+    if not found:
+        return None
+    num, cat = ([c for c in cols if c not in found["columns"]] for cols in (numeric, categorical))
+    key, label = ("r2", "R²") if problem == "regression" else ("f1", "F1")
+    names = " and ".join(found["columns"][:3])
+    text = f"{found['why']}, so this score may be too good to be true. Would you know {names} when you predict?"
+    without = None
+    if num or cat:
+        model = clone(best["_pipe"].named_steps["model"])
+        pipe = Pipeline([("prep", build_preprocessor(num, cat, scale=best["model"].startswith(("Logistic", "Linear")))), ("model", model)])
+        pred = pipe.fit(X_tr[num + cat], y_tr).predict(X_te[num + cat])
+        without = _r(r2_score(y_te, pred) if problem == "regression" else
+                     f1_score(y_te, pred, average="binary" if len(np.unique(y_tr)) == 2 else "weighted", zero_division=0))
+        text += f" Without it, {best['model']} scores {label} {without:.2f} instead of {best['test_metrics'][key]:.2f}."
+    return {**found, "score_without": without, "text": text}
+
+
 def train_and_compare(df: pd.DataFrame, profile: dict, target: str,
                       features: list[str] | None = None, thorough: bool = False,
                       return_model: bool = False) -> dict:
@@ -206,6 +228,7 @@ def train_and_compare(df: pd.DataFrame, profile: dict, target: str,
     reason = (f"{best['model']} had the best 5-fold cross-validated {cv_label} on the training split "
               f"({best['cv_score']} ± {best['cv_std']}; {better} is better), versus "
               f"{baseline['cv_score']} for the naive baseline.")
+    given = _without_giveaway(df, y_raw, numeric, categorical, problem, best, X_tr, X_te, y_tr, y_te)
     confusion = None
     if problem == "classification":
         from sklearn.metrics import confusion_matrix
@@ -234,5 +257,5 @@ def train_and_compare(df: pd.DataFrame, profile: dict, target: str,
         "classes": labels, "positive_class": labels[-1] if labels and len(labels) == 2 else None,
         "cv_metric": cv_label, "models": results, "best_model": best["model"], "selection_reason": reason,
         "best_metrics": best["test_metrics"], "feature_importance": importance[:15],
-        "confusion_matrix": confusion, "seconds": round(time.perf_counter() - t0, 2),
+        "confusion_matrix": confusion, "giveaway": given, "test_rows": len(y_te), "seconds": round(time.perf_counter() - t0, 2),
     }

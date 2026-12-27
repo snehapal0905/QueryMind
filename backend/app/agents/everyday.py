@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import re
 
-from app.database.models import Dataset
-from app.ml import change
+from sqlalchemy import select
+
+from app.database.models import Dataset, MlExperiment, TrainedModel
+from app.ml import change, task_detection
 from app.rag.embeddings import tokenize
 from app.services import catalog, explore
 
@@ -33,11 +35,40 @@ TERMS = {
     r"data leakage|leakage": "**Leakage** is when a model uses something it would not know at the time of prediction. The score looks great and then fails in real use.",
     r"churn(?: rate)?": "**Churn** is customers leaving. The churn rate is the number who left divided by all customers.",
 }
+TERMS |= {
+    r"decision trees?": "A **decision tree** asks one question about a row at a time, such as \"tenure under 12 months?\", until it reaches an answer. It is easy to read, but a deep one memorises the data. Say \"build a decision tree\" to see one for your data.",
+    r"random forests?": "A **random forest** grows many decision trees, each on a random part of the rows and columns, and lets them vote. It is steadier than one tree, but you can no longer read it as simple rules.",
+    r"(?:gradient )?boosting|xg ?boost": "**Gradient boosting** (XGBoost is a well-known version) builds small trees one after another, each correcting the mistakes of those before. It is often the most accurate choice for tables, and it overfits if it runs too long.",
+    r"logistic regression": "**Logistic regression** adds up weighted inputs and turns the sum into a chance between 0 and 1. In spite of its name it is for yes/no questions. It is fast and a good first model.",
+    r"linear regression": "**Linear regression** predicts a number as a weighted sum of the inputs: a straight line when there is one input. It misses curves unless you add them.",
+    r"k[- ]?means": "**K-means** puts rows into k groups so that each row is close to the middle of its group. You choose k, and columns must be on the same scale.",
+    r"silhouette(?: score)?": "The **silhouette score** says how clearly groups are apart, from -1 to 1. Below about 0.25 they overlap a lot.",
+    r"confusion matrix": "A **confusion matrix** counts right and wrong answers for each class: true positives, false positives, false negatives and true negatives. Precision and recall are worked out from it.",
+    r"feature importance": "**Feature importance** says how much worse a model gets when one column is shuffled. It shows what the model uses, not what causes the result.",
+    r"baselines?(?: model)?": "A **baseline** is the simplest possible guess, such as always the most common answer. A model is only useful if it beats that.",
+    r"train[- ]test split|test set|held[- ]out (?:data|rows)": "A **train-test split** keeps some rows aside, usually 20%, that the model never sees while learning. The score on those rows is the honest one.",
+    r"r2|r[- ]squared|r²": "**R²** is the share of the ups and downs in a number that the model explains. 1 is perfect, 0 is no better than guessing the average, and it can be below 0.",
+    r"mae|mean absolute error": "**MAE** is how far predictions are off on average, in the same unit as the thing predicted.",
+    r"rmse|root mean squared? error": "**RMSE** is like MAE, but large misses count more. It is in the same unit as the thing predicted.",
+    r"under ?fitting": "**Underfitting** is when a model is too simple to catch the pattern, so it does badly even on its training rows.",
+    r"variance": "**Variance** is the average squared distance from the mean. Its square root is the standard deviation, which is easier to read because it is in the original unit.",
+    r"percentiles?": "The 90th **percentile** is the value that 90% of rows are at or below. The 50th is the median.",
+    r"null hypothesis": "The **null hypothesis** says there is no real difference or link. A test asks how surprising the data would be if that were true.",
+    r"isolation forest": "An **isolation forest** splits the data at random and sees how fast each row ends up alone. Odd rows are separated in few steps.",
+    r"supervised learning": "**Supervised learning** learns from rows where the answer is known, such as who left. **Unsupervised learning**, such as clustering, has no answers to learn from.",
+    r"unsupervised learning": "**Unsupervised learning** looks for structure without known answers, such as groups of similar customers.",
+    r"primary key": "A **primary key** is a column whose value is different in every row and never empty, such as an order id. Other tables point to it.",
+    r"window functions?": "A **window function** works out a value from nearby rows without merging them, such as a running total or a rank inside each group: `SUM(x) OVER (ORDER BY day)`.",
+}
 _ASK = r"(?:what(?:'s| is| are| does)|explain|define|meaning of|matlab)"
 
 
 def define(q: str) -> str | None:
     t = q.strip(" ?.!")
+    if m := re.fullmatch(r"(?:what(?:'s| is) (?:the )?)?(?:difference|compare)(?: between)? (.+?) (?:and|vs\.?|or) (.+)|(?:compare )?(.+?) (?:vs\.?|versus) (.+)", t):
+        pair = [define(f"what is {w.strip()}") for w in m.groups() if w]
+        if all(pair):
+            return "\n\n".join(pair)
     for pattern, text in TERMS.items():
         if re.fullmatch(rf"{_ASK}\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:{pattern})(?:\s+(?:means?|mean|matlab))?", t) or re.fullmatch(rf"(?:{pattern})\s+(?:means?|matlab)", t):
             return text
@@ -57,6 +88,52 @@ def small_talk(q: str) -> str | None:
                 "- **Better data**: find problems, make a cleaned copy\n- **Learning**: practice exercises, or \"what is a p-value?\"\n\n"
                 "I have no AI model in this mode, so short and direct requests work best.")
     return None
+
+
+def cannot(q: str, name: str, ds: Dataset) -> str | None:
+    """A request for something this data does not allow, or that lacks one choice. Better said than answered with a row count."""
+    cols = catalog.columns(ds)
+    if re.search(r"\bforecast\w*|\bprojections?\b|\bpredict\w*\b.*\bnext (?:\w+ )?(?:day|week|month|quarter|year)", q) and not any(c["semantic_type"] == "datetime" for c in cols):
+        return f"I cannot forecast from **{name}**: it has no date column, so there is no past to continue. Load data with a date on each row, or ask me to predict a column instead."
+    if (re.search(task_detection.MODEL, q) or _TREE.search(q)) and task_detection.pick_target(q, ds.profile) is None:
+        fit = [c["name"] for c in cols if c["semantic_type"] in {"boolean", "numeric"} or c["semantic_type"] == "categorical" and c["unique"] <= 10]
+        if fit:
+            return (f"Which column should it predict? For **{name}** these would work: " + ", ".join(f"`{c}`" for c in fit[:6])
+                    + f".\n\nSay for example \"train a model to predict {fit[0].replace('_', ' ')}\".")
+    return None
+
+
+_TREE = re.compile(r"\bdecision trees?\b|\btree\b.*\b(?:for|predict)\b")
+
+
+def model_quality(db, q: str, ds: Dataset) -> str | None:
+    """How good the last model on this data is, against the simplest guess."""
+    if not re.search(r"\b(?:how (?:good|accurate|reliable|well|trustworthy)|accura\w+|trust|performance|score|which|why|best|baseline)\b.*\b(?:models?|predictions?|classifier)\b", q) \
+            or re.search(task_detection.MODEL, q) or any(re.search(r"model|predict", c["name"], re.I) for c in catalog.columns(ds)):
+        return None
+    runs = [(e.created_at, e.target, e.model_name, e.task, e.metrics, e.details, [{**m["test_metrics"], "model": m["model"]} for m in e.details.get("models", [])],
+             e.details.get("selection_reason", "")) for e in db.scalars(select(MlExperiment).where(
+                 MlExperiment.dataset_id == ds.id, MlExperiment.task.in_(["classification", "regression"])).order_by(MlExperiment.id.desc()).limit(1))]
+    runs += [(m.created_at, m.target, m.algorithm, m.task, m.metrics, m.card, m.card.get("leaderboard", []), m.card.get("why", ""))
+             for m in db.scalars(select(TrainedModel).where(TrainedModel.dataset_id == ds.id).order_by(TrainedModel.id.desc()).limit(1))]
+    if not runs:
+        return f"I have not trained a model on **{ds.file_name}** yet. Say for example \"train a model\" or \"predict\" and the name of a column."
+    _, target, algorithm, task, m, info, board, why = max(runs, key=lambda r: r[0].replace(tzinfo=None))
+    base = next((b for b in board if b["model"].startswith("Baseline")), {})
+    rows = f"{info['test_rows']:,} rows" if info.get("test_rows") else "rows"
+    out = [f"The last model on **{ds.file_name}** predicts `{target}` ({algorithm}). It was tested on {rows} it had not seen."]
+    if task == "regression":
+        out.append(f"- It is off by {_n(m['mae'])} on average" + (f". Always guessing the average is off by {_n(base['mae'])}." if base.get("mae") is not None else "."))
+        out.append(f"- R² is {m['r2']:.2f}: 1 is perfect and 0 is no better than the average.")
+    else:
+        out.append(f"- It is right for {m['accuracy']:.0%} of them" + (f". Always giving the most common answer is right for {base['accuracy']:.0%}." if base.get("accuracy") is not None else "."))
+        if yes := info.get("positive_class"):
+            out.append(f"- Of the rows that really were {target} = {yes}, it found {m['recall']:.0%}. Of those it flagged, {m['precision']:.0%} were.")
+        if m.get("roc_auc") is not None:
+            out.append(f"- ROC AUC is {m['roc_auc']:.2f}: 0.5 is guessing and 1 is perfect.")
+    if info.get("giveaway"):
+        out.append(f"\n**Check this first:** {info['giveaway']['text']}")
+    return "\n".join(out) + (f"\n\n{why}" if why else "")
 
 
 def _n(v) -> str:
@@ -108,6 +185,8 @@ def route(q: str, name: str, ds: Dataset) -> tuple[str, dict] | None:
     cols = catalog.columns(ds)
     if m := re.search(r"\b(?:first|top|show|sample|preview)\s+(?:me\s+)?(?:the\s+)?(?:first\s+)?(\d+)?\s*(?:rows|records|lines|entries)\b", q):
         return "run_sql", {"sql": f"SELECT * FROM {name} LIMIT {min(int(m[1] or 10), 50)}"}
+    if _TREE.search(q) and (goal := task_detection.pick_target(q, ds.profile)):
+        return "decision_tree", {"dataset": name, "target": goal}
     who = named(q, name, cols)
     flag = next((c["name"] for c in cols if c["semantic_type"] in {"boolean"} and explore.TARGET.search(c["name"])
                  and (c["name"] in who or f"{c['name']}_rate" in who or c["name"] == "churn" and re.search(r"\b(leave|leaving|churn\w*|quit|cancel)", q))), None)
@@ -140,6 +219,21 @@ def say(tool: str, r: dict) -> str | None:
         rows = "\n".join(f"| {x.get(label, x['row'])} | {x['chance']:.0%} | " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in x["facts"].items()) + " |" for x in r["rows"])
         return (f"These {len(r['rows'])} have the highest estimated chance of **{r['meaning']}**, out of {r['considered']:,} where it has not happened.\n\n"
                 f"| {label.replace('_', ' ')} | chance | what stands out |\n|---|---|---|\n{rows}\n\n{r['note']}")
+    if tool == "decision_tree":
+        s, number = r["score"], r["task"] == "regression"
+        lines = [f"- If {' and '.join(x['when']) or 'nothing else is known'}: " + (f"{_n(x['value'])} on average" if number else f"{x['share']:.0%} {r['target']} = {x['value']}")
+                 + f" ({x['rows']:,} rows)" for x in r["rules"]]
+        if number:
+            score = f"it is off by {_n(s['mae'])} on average, against {_n(s['mae_of_the_average'])} when always guessing the average"
+        else:
+            score = f"it is right for {s['accuracy']:.0%}, against {s['always_the_usual_answer']:.0%} when always answering {s['usual_answer']}" + (
+                f". ROC AUC is {s['roc_auc']:.2f} (0.5 is guessing, 1 is perfect)" if s.get("roc_auc") is not None else "")
+        out = f"A decision tree for **{r['target']}**, as rules:\n\n" + "\n".join(lines) + f"\n\nOn {r['test_rows']:,} rows it had not seen, {score}."
+        if s["mae"] > 0.9 * s["mae_of_the_average"] if number else s.get("roc_auc", 1) < 0.6:
+            out += f" That is hardly better than guessing: these columns say little about {r['target']}, so do not rely on the rules."
+        if r["left_out"]:
+            out += f"\n\nI left out {' and '.join(r['left_out']['columns'])}: {r['left_out']['why']}, so the tree would only repeat that."
+        return out + "\n\nThe rules describe your data. They do not show what causes the result."
     if tool == "segment_rows":
         return f"I found {len(r['segments'])} segments:\n\n" + "\n".join(
             f"- **Segment {s['cluster']}** ({s['share_pct']}%): {s['label']}" for s in r["segments"]) + (f"\n\n{r['note']}" if r.get("note") else "")
