@@ -22,7 +22,7 @@ _STEPS: list[tuple[str, str]] = [
     (r"\b(average|avg|ausat)\s+kitn[aei]\b", r"\1"),
     (r"\bpais[aeo]n?\b", "money"),
     (r"\bladki(?:y+a+n?|yon?|on)?\b", "girls"), (r"\bladk(?:e|a|on?)\b", "boys"),
-    (r"\bsabse\s+(?:zyada|jyada|jyaada|zyaada|bad[aei]|unch[ae]|mehng[ae]|accha|achha)\b", "highest"),
+    (r"\bsabse\s+(?:zyada|jyada|jyaada|zyaada|bad[aei]|unch[ae]|mehng[ae]|acch?[aei]|achh?[aei])\b", "highest"),
     (r"\bsabse\s+(?:kam|chhot[aei]|chot[aei]|sast[aei]|kharab|bekar)\b", "lowest"),
     (r"\b(\d[\d,.]*)\s+se\s+(?:zyada|jyada|jyaada|zyaada|upar|bad[aei])\b", r"greater than \1"),
     (r"\b(\d[\d,.]*)\s+se\s+(?:kam|neeche|niche|chhot[aei])\b", r"less than \1"),
@@ -65,6 +65,9 @@ def is_hinglish(text: str) -> bool:
 _FIRST_STEP = re.compile(r"\b(?:jis\s+)?sabse\s+(zyada|jyada|jyaada|zyaada|kam)\s+(\w+(?:\s+\w+)?)\s+wal[aei]\s+(\w+)\s+(?:mein|me|mai|ka|ki|ke|se)\b", re.I)
 
 
+_TIMES = {"day", "week", "month", "quarter", "year", "din", "hafte", "mahine", "mahina", "saal"}
+
+
 def to_english(text: str) -> str:
     if not is_hinglish(text):
         return text
@@ -96,7 +99,8 @@ def to_english(text: str) -> str:
         words = f"which {which[1]} has {words}"
     words = re.sub(r"^(.*?\bhas )?((?:(?!how many|which)[\w-]+ ){0,2}[\w-]+) (highest|lowest)$", lambda m: f"{m[1] or ''}{m[3]} {m[2]}", words)
     if groups:
-        words += " by " + " and ".join(groups)
+        best = len(groups) == 1 and re.search(r"\b(?:highest|lowest|top|best|worst)\b", words)
+        words += f" in each {groups[0]}" if best and groups[0].lower() not in _TIMES else " by " + " and ".join(groups)
     if m := re.match(r"(.*\S)\s+why\s+(fell|increased)\b(.*)", words, re.I):  # "revenue june why fell"
         words = f"why {m[1]} {m[2]}{m[3]}"
     return words.strip() or text

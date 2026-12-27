@@ -167,6 +167,11 @@ Growth ("month over month revenue growth", "which region grew the most in 2024")
 too (`app/sql/trends.py`), checked against values worked out by hand in `tests/test_trends.py`. A missing month is not skipped over,
 and a first or last period that the data covers only in part is pointed out.
 
+A further set of 21 questions was written with gold SQL before the code (`tests/test_grouped.py`): two groupings, the best few in each
+group, standard deviation, percentiles, correlation, repeat customers. All 21 failed at first, many with no warning: "revenue by region
+and category" left out the category, and "revenue from March to May 2024" gave May only. All pass now. They were used for tuning,
+so they do not measure accuracy; the locked score, 22 of 30, is the one to quote.
+
 ```bash
 python eval/run_accuracy.py --set dev2     # lists the failures; also --set dev
 python eval/run_accuracy.py --set locked   # totals only

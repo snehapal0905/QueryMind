@@ -19,9 +19,10 @@ from sqlglot import exp
 from app.llm import client as llm
 from app.rag.chunking import column_roles, infer_metrics
 from app.rag.embeddings import tokenize
-from app.sql.conditions import date_conditions, flag_condition, numeric_conditions, value_conditions
+from app.sql.conditions import _PERIOD, date_conditions, flag_condition, numeric_conditions, value_conditions
 from app.sql.conditions import stem as _stem
 from app.sql import special
+from app.sql.grouped import asks_top_each, spread_sql, top_each_sql
 from app.sql.trends import trend_sql
 from app.sql.phrasing import adapt, fix_spelling, not_understood, spelling_note, vocabulary
 
@@ -188,9 +189,16 @@ def _share_sql(table: str, measure: str, alias: str, group_dims: list[str], valu
 def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     if trend := trend_sql(adapt(question, profile), profile, lambda q: rule_based_sql(q, table, profile)):
         return trend
+    said, again = adapt(question, profile), lambda q: rule_based_sql(q, table, profile)
+    if spread := spread_sql(said, [c["name"] for c in profile["column_profiles"] if c["semantic_type"] == "numeric"], again):
+        return spread
+    if best := top_each_sql(said, {m["name"] for m in infer_metrics(table, profile["column_profiles"])}, again):
+        return best
     if two := _two_step_sql(question, table, profile):
         return two
     out = _rules_sql(question, table, profile)
+    if asks_top_each(said):
+        out["notes"].append("You asked for the best in each group, but I could not work out both groups, so this is only a simple ranking.")
     if not NESTED.search(question.lower()) and special.split_steps(
             adapt(question, profile), "revenue" in {m["name"] for m in infer_metrics(table, profile["column_profiles"])}):
         out["notes"].append("This question has two steps, and I could only do one of them, so this may not answer it.")
@@ -271,6 +279,8 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
                      "is shown, so it may not answer the question.")
     toks = set(tokenize(q))
 
+    known_values = "".join(f"|{re.escape(v)}" for v in {str(v["value"]).lower() for c in cols for v in c.get("top_values") or []} if v)
+
     # ---- measure
     measure, alias = "COUNT(*)", "row_count"
     mentioned_num = sorted((c for c in numeric if _mentions(q, toks, c)), key=lambda c: _position(q, c))
@@ -306,6 +316,9 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         measure, alias = ("MIN" if low else "MAX") + metrics["revenue"][3:], "smallest_order" if low else "largest_order"
         if next(c.get("unique", 0) for c in cols if c["name"] == roles["order"]) < profile["rows"]:
             notes.append("An order can have several rows here. This is the value of one row, not of a whole order.")
+    elif {"order", "customer"} <= set(roles) and re.search(r"\b(?:average|avg|mean|typical)\b.*\b(?:orders|purchases|transactions) (?:per|for each|by each) (?:customer|buyer|client)\b", q):
+        measure, alias = f"COUNT(DISTINCT {roles['order']}) * 1.0 / COUNT(DISTINCT {roles['customer']})", "avg_orders_per_customer"
+        q = re.sub(r"\b(?:per|for each|by each) (?:customer|buyer|client)\b", " ", q)
     elif per_order:
         measure, alias = f"SUM({quantity}) * 1.0 / COUNT(DISTINCT {roles['order']})", f"avg_{quantity}_per_order"
     elif re.search(r"(average|avg|mean|typical) (order|transaction|basket) (value|size|amount|worth)|\baov\b", q) and "average_order_value" in metrics:
@@ -342,7 +355,7 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     elif re.search(r"customers?|buyers?|clients?", q) and re.search(r"how many|number|count|unique", q) \
             and "customer_count" in metrics:
         measure, alias = metrics["customer_count"], "customers"
-    elif "customer_count" in metrics and re.match(r"\W*(?:(?:show|me|the|our|all|total|daily|weekly|monthly|yearly)\s+)*(?:customers|buyers|clients)\s+(?:by|per|in|for|from|each|during|with)\b", asked):
+    elif "customer_count" in metrics and re.match(rf"\W*(?:(?:show|me|the|our|all|total|daily|weekly|monthly|yearly{known_values})\s+)*(?:customers|buyers|clients)\s+(?:by|per|in|for|from|each|during|with)\b", asked):
         measure, alias = metrics["customer_count"], "customers"  # "customers by region"
     elif re.search(r"orders?|transactions?|purchases?", q) and "order_count" in metrics:
         measure, alias = metrics["order_count"], "orders"
@@ -368,12 +381,19 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     rate_measured = rate_col is not None and alias == f"{rate_col}_rate"
     group_dims = sorted((d for d in dims if _mentions(q, toks, d) and not (rate_measured and d == rate_col)),
                         key=lambda d: _position(q, d))
+    # "by region and category": a column known by its last word, product_category
+    for m in re.finditer(r"\b(by|per|each|and)\s+([a-z]+)", q):
+        same = [d for d in dims if _stem(d.lower().split("_")[-1]) == _stem(m[2])]
+        if len(same) == 1 and same[0] not in group_dims and not (rate_measured and same[0] == rate_col) \
+                and (m[1] != "and" or re.search(r"\b(?:by|per|each)\b", q[:m.start()])):
+            group_dims = sorted([*group_dims, same[0]], key=lambda d: q.rfind(_stem(d.lower().split("_")[-1])))
     if grain and not dates and not any({grain, f"{grain}ly", f"{grain}s"} & set(c["name"].lower().split("_")) for c in cols):
         notes.append(f"This data has no date column, so nothing could be split by {grain}.")
     if by_weekday or versus or single_order or per_order and not re.search(r"\b(?:by|each|every)\b", q):
         grain = None if not re.search(r"\bby\b", q) else grain
     if many_periods and not grain and not versus:
-        grain = "year"  # "compare 2023 and 2024"
+        parts = [m[2] for m in _PERIOD.finditer(asked)]  # "compare 2023 and 2024", "q1 2024 vs q2 2024", "march and april 2024"
+        grain = "year" if None in parts else "quarter" if parts and all(re.fullmatch(r"q[1-4]", p) for p in parts) else "month"
     if not group_dims and not (grain and dates) and not (by_weekday or versus or single_order or per_order or each_customer):
         entity = _entity_column(q, cols)
         if entity and entity[0] != rate_col:

@@ -15,7 +15,7 @@ which what how many much highest lowest most least best worst top bottom average
 proportion fraction rate median maximum minimum largest smallest biggest cheapest expensive revenue sales money income earnings turnover
 customers customer orders order transactions units items quantity monthly weekly daily yearly quarterly month week year quarter day trend
 compare between before after since until above below over under more less than fewer unique different distinct value values typical
-spending spent likely churned forecast predict unusual january february march april june july august september october november december
+spending spent likely churned forecast predict unusual percentile deviation variance correlation january february march april june july august september october november december
 """.split())
 
 # Ordinary words that carry no condition of their own, so ignoring them is safe. Never "corrected" either.
@@ -145,6 +145,9 @@ def spelling_note(fixes: list[tuple[str, str]]) -> str:
     return "I read " + ", ".join(f"\"{a}\" as \"{b}\"" for a, b in fixes) + "."
 
 
+_MONTH_NAME = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+
+
 def adapt(text: str, profile: dict) -> str:
     """Rewrite everyday words as this dataset's own words. Text without such words comes back unchanged."""
     cols = profile["column_profiles"]
@@ -196,6 +199,15 @@ def adapt(text: str, profile: dict) -> str:
         said = monthly.replace("_", " ")
         out = re.sub(r"\b(?:pays?|paying|spends?|billed)\s+(?:us\s+)?(?:each|every|per|a)\s+month\b", said, out, flags=re.I)
         out = re.sub(r"\b(?:bills?|fees?|charges?|payments?)\s+(?:per|a|each|every)\s+month\b|\bmonthly\s+(?:bills?|fees?|payments?)\b", said, out, flags=re.I)
+    if any(re.search(r"(^|_)(customer|client|user)_?id$", c["name"].lower()) for c in cols) and not re.search(r"\brate\b|percent|%|share", out, re.I):
+        out = re.sub(r"\b(?:repeat|returning) (?:customers?|buyers?)\b", "customers who ordered more than 1 times", out, flags=re.I)
+        out = re.sub(r"\bordered (?:only |just )?(?:once|one time)(?: only)?\b", "ordered less than 2 times", out, flags=re.I)
+        out = re.sub(r"\bordered (?:more than once|again)\b", "ordered more than 1 times", out, flags=re.I)
+    # "march to may 2024", "march and april 2024": the year belongs to both
+    out = re.sub(rf"\b({_MONTH_NAME})(\s*(?:,|and|or|to|till|until|through|vs\.?|versus|-)\s*)(?={_MONTH_NAME}\s+((?:19|20)\d\d)\b)", r"\1 \3\2", out, flags=re.I)
+    out = re.sub(r"\b(first|second|third|fourth) quarter\b", lambda m: "q" + str(["first", "second", "third", "fourth"].index(m[1].lower()) + 1), out, flags=re.I)
+    if len(quarters := re.findall(r"\bq[1-4]\b", out, re.I)) == 2 and len(set(years := re.findall(r"\b(?:19|20)\d\d\b", out))) == 1 and len(years) == 1:
+        out = re.sub(r"\b(q[1-4])\b(?!\s+(?:of\s+)?(?:19|20)\d\d)", rf"\1 {years[0]}", out, flags=re.I)  # "q1 2024 vs q2"
     if "people" not in names and any(re.search(r"(^|_)(customer|client|user)_?id$", c["name"].lower()) for c in cols):
         out = re.sub(r"\bpeople\b", "customers", out, flags=re.I)
     return out

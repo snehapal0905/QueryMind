@@ -126,13 +126,17 @@ def _period_bounds(part: str | None, year: int) -> tuple[date, date]:
 
 
 def date_conditions(q: str, table: str, dates: list[str]) -> tuple[str, list[str], bool, list[str]]:
-    """-> (question left to parse, WHERE conditions, whether two or more periods are named, notes)."""
+    """-> (question left to parse, WHERE conditions, whether two or more periods are to be compared, notes)."""
     periods = list(_PERIOD.finditer(q))
     relative = _RELATIVE.search(q)
     if not dates:
         named = [m.group(0).strip() for m in periods] + ([relative.group(0)] if relative else [])
         return q, [], False, [f"\"{n}\" was not applied: this dataset has no date column." for n in named]
     col, where, plain = dates[0], [], []
+    # "from march 2024 to may 2024", "between 2022 and 2024", "jan 2024 to mar 2024"; not "orders from West in 2023 and 2024"
+    is_range = len(periods) > 1 and bool(re.search(r"\b(?:between|from)\s+(?:the\s+)?$", q[:periods[0].start()])
+                                         or re.fullmatch(r"\s*(?:to|till|until|through|-)\s*", q[periods[0].end():periods[1].start()]))
+    split = not is_range or bool(re.search(r"\b(?:chang\w*|compar\w*|differ\w*|grow\w*|grew|trend|versus|vs|increas\w*|decreas\w*|drop\w*|fell|rose)\b", q))
     for m in periods:
         start, end = _period_bounds(m.group(2), int(m.group(3)))
         word = m.group(1)
@@ -148,7 +152,6 @@ def date_conditions(q: str, table: str, dates: list[str]) -> tuple[str, list[str
             plain.append((start, end))
         q = blank(q, *m.span())
     if plain:
-        is_range = re.search(r"\b(between|from)\b", q) is not None
         spans = [(min(p[0] for p in plain), max(p[1] for p in plain))] if is_range else sorted(set(plain))
         parts = [f"({col} >= DATE '{a}' AND {col} < DATE '{b}')" for a, b in spans]
         where.append(parts[0] if len(parts) == 1 else f"({' OR '.join(parts)})")
@@ -158,7 +161,7 @@ def date_conditions(q: str, table: str, dates: list[str]) -> tuple[str, list[str
         where.append(f"{col} > (SELECT MAX({col}) FROM {table}) - INTERVAL {n} {unit.upper()}")
         notes.append(f"\"{relative.group(0)}\" is counted back from the latest date in the data, not from today.")
         q = blank(q, *relative.span())
-    return q, where, len(plain) > 1, notes
+    return q, where, len(plain) > 1 and split, notes
 
 
 def flag_condition(q: str, column: str, positive: str, words: str) -> str | None:

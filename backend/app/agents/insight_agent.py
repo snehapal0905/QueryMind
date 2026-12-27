@@ -82,6 +82,15 @@ def sql_findings(question: str, final: dict) -> list[dict]:
         pairs = ", ".join(f"{c.replace('_', ' ')} = {str(v)[:10] if c in GRAINS else _show(c, v)}" for c, v in zip(cols, rows[0]))
         out.append({"finding": f"Answer: {pairs}.", "evidence": "SQL result", "source": "sql"})
         return out
+    two_labels = len(cols) == 3 and not any(isinstance(r[1], (int, float)) for r in rows) and cols[0] not in GRAINS
+    if two_labels and (final.get("explanation") or "").startswith("For each "):
+        groups: dict = {}
+        for r in rows:
+            groups.setdefault(r[0], []).append(f"{r[1]} ({_show(cols[2], r[2])})")
+        listed = "; ".join(f"{g}: {', '.join(v)}" for g, v in list(groups.items())[:8]) + ("; and more in the table" if len(groups) > 8 else "")
+        return [{"finding": f"By {cols[2].replace('_', ' ')}, {listed}.", "evidence": f"{len(rows)} rows", "source": "sql"}]
+    if two_labels:  # "West, Electronics" is one group
+        rows = [[f"{r[0]}, {r[1]}", r[2]] for r in rows]
     label, value = cols[0], cols[-1]
     nums = [r[-1] for r in rows if isinstance(r[-1], (int, float))]
     is_time = isinstance(rows[0][0], str) and len(rows[0][0]) >= 10 and rows[0][0][4] == "-"
@@ -99,7 +108,7 @@ def sql_findings(question: str, final: dict) -> list[dict]:
             out.insert(0, {"finding": f"From {str(first[0])[:10]} to {str(last[0])[:10]}, {value} changed by {change:+.1f}%.",
                            "evidence": f"{fmt(first[-1])} to {fmt(last[-1])}", "source": "sql"})
     else:
-        additive = not value.startswith(("avg", "max", "min", "percent")) and not value.endswith("rate")
+        additive = not re.match(r"avg|max|min|percent|median|stddev|variance|p\d", value) and not value.endswith("rate")
         share = f" ({top[-1] / sum(nums) * 100:.1f}% of the total shown)" if additive and sum(nums) else ""
         name = value.replace("_", " ")
         rising = len(rows) > 1 and None not in (top[-1], rows[-1][-1]) and top[-1] < rows[-1][-1]
