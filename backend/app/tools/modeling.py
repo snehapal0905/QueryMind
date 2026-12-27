@@ -32,13 +32,13 @@ def train_model(ctx: ToolContext, dataset: DatasetRef,
 @tool()
 def decision_tree(ctx: ToolContext, dataset: DatasetRef,
                   target: Annotated[str, Field(description="Column to explain or predict")],
-                  depth: Annotated[int, Field(ge=1, le=5, description="Questions asked in a row")] = 3) -> dict:
+                  depth: Annotated[int, Field(ge=1, le=5, description="Questions asked in a row")] = 3, where: Where = None) -> dict:
     """Grow one small decision tree and return it as readable rules, with its score on held-out rows. Use it when the rules themselves are wanted; train_model usually predicts better."""
     from app.ml import tree
-    _, ds, df = frame(ctx, dataset)
+    _, ds, df = frame(ctx, dataset, where)
     if target not in df.columns:
         raise ToolError(f"Unknown column '{target}'. Columns: {', '.join(df.columns)}.")
-    return tree.grow(df, ds.profile, target, depth)
+    return {**tree.grow(df, ds.profile, target, depth), **({"only_rows_where": subset.words(where)} if where else {})}
 
 
 @tool(risk="write")

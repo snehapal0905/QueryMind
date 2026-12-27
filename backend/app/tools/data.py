@@ -254,28 +254,29 @@ def search_documents(ctx: ToolContext, query: str, limit: Annotated[int, Field(g
 @tool(core=True)
 def compare_groups(ctx: ToolContext, dataset: DatasetRef,
                    value: Annotated[str, Field(description="Column to compare")],
-                   group: Annotated[str, Field(description="Column that defines the groups")]) -> dict:
+                   group: Annotated[str, Field(description="Column that defines the groups")], where: Where = None) -> dict:
     """Test whether a column really differs between groups (t-test, Kruskal-Wallis or chi-square, with effect size). Use it before calling a difference significant."""
-    _, ds, df = frame(ctx, dataset)
+    _, ds, df = frame(ctx, dataset, where)
     for c in (value, group):
         if c not in df.columns:
             raise ToolError(f"Unknown column '{c}'. Columns: {', '.join(df.columns)}.")
-    return statistics.compare_groups(df, value, group)
+    return {**statistics.compare_groups(df, value, group), **({"only_rows_where": subset.words(where)} if where else {})}
 
 
 @tool()
 def test_relationship(ctx: ToolContext, dataset: DatasetRef,
                       a: Annotated[str, Field(description="Column or metric (revenue, churn_rate)")],
-                      b: Annotated[str, Field(description="Column or metric")]) -> dict:
+                      b: Annotated[str, Field(description="Column or metric")], where: Where = None) -> dict:
     """Are two things related? Correlation for two numbers, otherwise a test of the difference between groups, with effect size. Use it for "does X affect Y"."""
-    name, ds, df = frame(ctx, dataset)
+    name, ds, df = frame(ctx, dataset, where)
+    only = {"only_rows_where": subset.words(where)} if where else {}
     metrics = change.measures(name, catalog.columns(ds))
     d = pd.DataFrame(index=df.index)
     for x in (a, b):
         if x in df.columns:
             d[x] = df[x]
         elif x in metrics and not metrics[x].distinct:
-            d[x] = change.load(Path(ds.file_path), name, metrics[x])["__v"].to_numpy()
+            d[x] = change.load(Path(ds.file_path), name, metrics[x])["__v"].to_numpy()[df.index]
         else:
             raise ToolError(f"Unknown column or metric '{x}'. Columns: {', '.join(df.columns)}. Metrics: {', '.join(metrics)}.")
     number = {x: pd.api.types.is_numeric_dtype(d[x]) and not pd.api.types.is_bool_dtype(d[x]) and d[x].nunique() > 2 for x in (a, b)}
@@ -283,9 +284,9 @@ def test_relationship(ctx: ToolContext, dataset: DatasetRef,
         r = statistics.correlate(d, a, b)
         ctx.charts.append({"type": "bar", "title": f"Average {b.replace('_', ' ')} for low to high {a.replace('_', ' ')}", "x_label": a, "y_label": f"average {b}",
                            "data": r["by_level"]})
-        return r
+        return {**r, **only}
     value, group = (a, b) if number[a] else (b, a) if number[b] else (a, b)
-    return statistics.compare_groups(d, value, group)
+    return {**statistics.compare_groups(d, value, group), **only}
 
 
 @tool()

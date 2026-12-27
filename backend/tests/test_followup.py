@@ -34,6 +34,13 @@ SHOP = profile_dataframe(pd.DataFrame({
     ("revenue by region", "what about mumbai", "revenue by region for mumbai"),
     ("revenue by region", "how much did it grow in 2024?", "how much did revenue grow in 2024"),
     ("average unit price by region", "why?", "what drives unit price"),
+    ("histogram of unit price", "only for the north region", "histogram of unit price for North"),
+    ("histogram of unit price for North", "now by region", "histogram of unit price by region"),
+    ("revenue by category for the west region", "by region", "revenue by region"),
+    ("anova of quantity by region", "by category", "anova of quantity by category"),
+    ("forecast revenue", "for the north region", "forecast revenue for North"),
+    ("forecast revenue for North", "next 6 months", "forecast revenue for North for the next 6 months"),
+    ("forecast revenue for the next 6 months", "and for the next 2 quarters", "forecast revenue for the next 2 quarters"),
     ("revenue by region in 2024", "and unit price by category", "unit price in 2024 by category"),
 ])
 def test_one_part_changes(before, said, after):
@@ -74,3 +81,37 @@ def test_suggestions_can_all_be_answered(question):
     for idea in ideas:
         out = rule_based_sql(merge(question, idea, SHOP) or idea, "t", SHOP)
         assert not out["notes"] and out["sql"] != rule_based_sql(question, "t", SHOP)["sql"]
+
+
+def test_follow_ups_to_plots_tests_and_forecasts(client, retail):
+    session = None
+
+    def say(text, fresh=False):
+        nonlocal session
+        r = client.post("/api/autopilot/message", json={"text": text, "model": "builtin", "session_id": None if fresh else session, "dataset_id": retail["id"]})
+        events = [json.loads(x) for x in r.text.splitlines()]
+        session = events[-1]["session_id"]
+        return [e for e in events if e["type"] == "message"][-1]["text"], next((e for e in events if e["type"] == "tool_call"), {})
+    say("histogram of unit price", True)
+    text, call = say("only for north region")
+    assert call["name"] == "plot" and "'North'" in call["args"]["where"] and "Histogram of unit price for North" in text
+    text, call = say("and for the south region")
+    assert "'South'" in call["args"]["where"] and "North" not in call["args"]["where"]
+    say("anova of quantity by region", True)
+    assert say("by payment method")[1]["args"]["by"] == "payment_method"
+    say("forecast revenue", True)
+    assert "region is North" in say("for the north region")[0]
+    text, _ = say("next 6 months")
+    assert "region is North" in text and "June 2025" in text
+
+
+def test_a_filter_a_tool_cannot_use_is_said(client, retail):
+    def say(text):
+        r = client.post("/api/autopilot/message", json={"text": text, "model": "builtin", "dataset_id": retail["id"]})
+        return [e for e in map(json.loads, r.text.splitlines()) if e["type"] == "message"][-1]["text"]
+    assert "region is North" in say("what drives revenue in the north region") and "not applied" in say("check data quality problems in the north region")
+    assert "\"toys\"" in say("find outliers in unit price for toys")
+    for fine in ("find outliers in unit price", "z score of unit price", "chi square test of independence between region and payment method",
+                 "segment customers into 3 groups by quantity", "scatter plot of quantity vs unit price for card payments"):
+        assert "did not find" not in say(fine) and "not applied" not in say(fine), fine
+    assert "not applied" not in say("why did revenue fall in june 2024") and "not applied" not in say("what drives revenue")

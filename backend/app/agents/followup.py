@@ -24,6 +24,8 @@ _NOT = re.compile(r"\b(?:excluding|exclude|except|without|not|other than|minus|l
 _IT_MOVED = re.compile(r"\b(?:it|that|this) (grow|grew|increased?|change|changed)\b", re.I)
 # Another grouping would change what these mean, not only how the result is split.
 _COMPLEX = re.compile(r"\b(?:top|bottom|best|worst|than|each|grew|grow|growth|cumulative|running|moving|correlat\w*|percentile)\b|\bwith the (?:\w+ )?\w+(?:est|st)\b", re.I)
+_AHEAD = re.compile(r"\b(?:(?:for|in|over)\s+)?(?:the\s+)?next\s+(?:\w+\s+)?(?:days?|weeks?|months?|quarters?|years?)\b", re.I)
+_FORECAST = re.compile(r"\b(?:forecast|predict)\b", re.I)
 _FILLER = re.compile(r"\b(?:for|in|the|of|only|just|on|with|please|and|as|a|an|me|mein|ka|ki|ke|se|wal[aei]|instead|too|also|then|now|from|to|show|split|"
                      r"those|these|that|this|it|value|values|people|customers?|orders? from)\b|[?.,!]", re.I)
 _MEASURES = {"revenue": r"(?:revenue|sales|turnover|income)", "number of orders": r"(?:number of |how many )?(?:orders|transactions)",
@@ -78,6 +80,8 @@ def merge(previous: str, text: str, profile: dict) -> str | None:
         return m
 
     # ---- what the follow-up says
+    if _FORECAST.search(base) and (m := take(_AHEAD)):
+        changes.append(("ahead", m[0].strip()))
     if m := take(_TIME):
         changes.append(("time", m[0].strip()))
     if m := take(_TOP):
@@ -90,7 +94,8 @@ def merge(previous: str, text: str, profile: dict) -> str | None:
         if c["semantic_type"] not in {"categorical", "boolean"}:
             continue
         for v in (str(v["value"]) for v in c.get("top_values") or []):
-            if len(v) > 2 and v.lower() not in {"yes", "true", "false"} and take(rf"(?<!\w){re.escape(v.lower())}(?!\w)"):
+            # "the north region": the column's own word belongs to the value
+            if len(v) > 2 and v.lower() not in {"yes", "true", "false"} and take(rf"(?<!\w){re.escape(v.lower())}(?!\w)(?:\s+(?:{'|'.join(map(re.escape, c['name'].lower().split('_')))})s?\b)?"):
                 changes.append(("value", (c, v)))
     if m := take(_AGG):
         changes.append(("agg", {"avg": "average", "mean": "average", "sum": "total", "max": "maximum", "min": "minimum"}.get(m[1], m[1])))
@@ -113,11 +118,17 @@ def merge(previous: str, text: str, profile: dict) -> str | None:
         base = re.sub(rf"\bwhich ({group}) (?:has|had|have|makes?|made|sells?|got|gets) (?:the )?(?:highest|lowest|most|least|best|biggest) (.+?)(?= in | for |\s*$)",
                       r"\2 by \1", base, flags=re.I)
     for kind, new in changes:
-        if kind == "time":
+        if kind == "ahead":
+            base = _AHEAD.sub(" ", base) + (" " if re.match(r"for|in|over", new) else " for the " if new.startswith("next") else " for ") + new
+        elif kind == "time":
             base = _TIME.sub(" ", base) + (" " if re.match(r"(?:in|for|during|since|after|before|until|from|between|over|the|last|past|previous)\b", new) else " in ") + new
         elif kind == "group":
             base = re.sub(rf"\b(?:by|per|for each|each)\s+{group}(?:\s+and\s+{group})?\b", " ", base, flags=re.I)
             base = re.sub(r"\b(?:daily|weekly|monthly|quarterly|yearly)\b", " ", base, flags=re.I) + f" by {new}"
+            for c in profile["column_profiles"]:  # "for North", then "by region": all regions again
+                if c["semantic_type"] in {"categorical", "boolean"} and re.fullmatch(rf"(?:{_spoken(c['name'])}|{re.escape(c['name'].lower().split('_')[-1])})s?", new, re.I):
+                    for old in (str(x["value"]) for x in c.get("top_values") or [] if len(str(x["value"])) > 2):
+                        base = re.sub(rf"\b(?:(?:for|in|from|with|only|and|or)\s+)+(?:the\s+)?{re.escape(old)}(?!\w)(?:\s+{re.escape(c['name'].lower().split('_')[-1])}\b)?", " ", base, flags=re.I)
         elif kind == "top":
             base = f"{new} " + _TOP.sub(" ", base).strip()
         elif kind == "agg":

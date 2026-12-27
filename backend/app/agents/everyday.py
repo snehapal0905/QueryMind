@@ -284,7 +284,7 @@ def route(q: str, name: str, ds: Dataset) -> tuple[str, dict] | None:
     if m := re.search(r"\b(?:first|top|show|sample|preview)\s+(?:me\s+)?(?:the\s+)?(?:first\s+)?(\d+)?\s*(?:rows|records|lines|entries)\b", q):
         return "run_sql", {"sql": f"SELECT * FROM {name} LIMIT {min(int(m[1] or 10), 50)}"}
     if _TREE.search(q) and (goal := task_detection.pick_target(q, ds.profile)):
-        return "decision_tree", {"dataset": name, "target": goal}
+        return "decision_tree", _with({"dataset": name, "target": goal}, q, name, ds, {goal})
     who = named(q, name, cols)
     flag = next((c["name"] for c in cols if c["semantic_type"] in {"boolean"} and explore.TARGET.search(c["name"])
                  and (c["name"] in who or f"{c['name']}_rate" in who or c["name"] == "churn" and re.search(r"\b(leave|leaving|churn\w*|quit|cancel)", q))), None)
@@ -299,7 +299,7 @@ def route(q: str, name: str, ds: Dataset) -> tuple[str, dict] | None:
         who = columns_in(q, cols, {"numeric", "categorical", "boolean"})
     if len(who) >= 2 and re.search(r"\b(correlat\w*|affects?|impacts?|influences?|depends?|related|relationship|relation|link|significant\w*|differ\w*|statistical\w*)\b", q) \
             and not re.search(r"\bdatasets?|tables?|files?\b", q):
-        return "test_relationship", {"dataset": name, "a": who[0], "b": who[1]}
+        return "test_relationship", _with({"dataset": name, "a": who[0], "b": who[1]}, q, name, ds, {w.removesuffix("_rate") for w in who[:2]})
     if re.search(r"\b(segments?|cluster\w*|personas?)\b|\bgroup similar\b", q) and not re.search(r"\b(by|per|each|which) (?:customer )?segments?\b", q) \
             and not any("segment" in w or "cluster" in w for w in who if re.search(rf"\b{re.escape(w.replace('_', ' '))}\b", q)):
         args = _with({"dataset": name}, q, name, ds)

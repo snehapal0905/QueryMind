@@ -36,7 +36,7 @@ from app.llm.hinglish import to_english
 from app.agents import everyday, followup
 from app.agents.charts import chart_from_sql
 from app.agents.insight_agent import sql_findings
-from app.sql import joined
+from app.sql import joined, subset
 from app.sql.generator import rule_based_sql
 from app.services import catalog, preferences
 from app.sql import phrasing
@@ -524,14 +524,43 @@ def _explain_sql(sql: str) -> str:
     return text[0].upper() + text[1:] + "." + tip
 
 
+# Tools whose question can be changed by a short follow-up: "histogram of price", then "only for the north region".
+_FOLLOWED = {"plot", "describe_numbers", "statistical_test", "find_anomalies", "segment_rows", "rank_at_risk", "decision_tree", "test_relationship"}
+
+
+_METHOD = set("""outliers outlier anomalies extreme unusual groups group segments clusters detail class homework python statistics data chart plot graph
+    anova regression variance test independence distribution normality probability mean median mode error interval skewness kurtosis score scores tree random
+    interquartile quartile range percent confidence standard simple linear multiple analysis correlation correlations matrix histogram boxplot scatter""".split())
+
+
+def _not_applied(call: tuple[str, dict], text: str, name: str, ds: Dataset) -> str | None:
+    """A filter the question names and the tool did not get. Said, never dropped silently."""
+    args = call[1]
+    if call[0] in _FOLLOWED:
+        unknown = set(phrasing.not_understood(text, ds.profile)) - _METHOD
+        if lost := [m[1] for m in re.finditer(r"\b(?:for|in|among|from|by|only|of)\s+(?:the\s+)?([a-z]+)", text.lower()) if m[1] in unknown]:
+            return "I did not find " + ", ".join(f"\"{w}\"" for w in dict.fromkeys(lost)) + " in this data, so that part was left out."
+    if "where" in args or args.get("dataset") != name or call[0] == "run_sql":
+        return None
+    about = {str(v).removesuffix("_rate") for v in args.values()}
+    where, _ = subset.only_rows(text, name, ds.profile, about | {c["name"] for c in catalog.columns(ds) if c["semantic_type"] == "datetime"})
+    dates = [c["name"] for c in catalog.columns(ds) if c["semantic_type"] == "datetime"]
+    if not where or any(d in where for d in dates) and call[0] == "explain_change" or any(str(v) in where for k, v in args.items() if k in {"a", "b"} and v):
+        return None
+    return f"This uses all rows: \"{subset.words(where)}\" was not applied."
+
+
 def _last_question(run: Run) -> tuple[str, Dataset, dict] | None:
     """The full text, dataset and profile (of the joined tables, if it used several) of the last question answered with a query, unless something else was done since."""
     last = next((e for e in reversed(run.row.events or []) if e["type"] == "tool_call"), None)
-    if last is None or last["name"] not in {"classic_pipeline", "joined_tables"}:
+    if last is None or last["name"] not in {"classic_pipeline", "joined_tables", *_FOLLOWED}:
+        return None
+    asked = last["args"].get("question") or last.get("question")
+    if not asked:  # a tool the AI model called by itself
         return None
     ds = catalog.tables(run.db).get(last["args"].get("dataset"))
     star = next((s for s in joined.stars(run.db) if s.base == last["args"].get("dataset")), None) if last["name"] == "joined_tables" else None
-    return (last["args"]["question"], ds, star.profile if star else ds.profile) if ds else None
+    return (asked, ds, star.profile if star else ds.profile) if ds else None
 
 
 def _joined(run: Run, text: str, name: str, ds: Dataset, unsure: str) -> dict | None:
@@ -639,7 +668,7 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     if call:
         live = Live(llm_chat.Chat("", "", []), BUILTIN)
         tc = llm_chat.ToolCall(f"b{len(run.events)}", *call)
-        yield run._emit({"type": "tool_call", "id": tc.id, "name": tc.name, "args": tc.args})
+        yield run._emit({"type": "tool_call", "id": tc.id, "name": tc.name, "args": tc.args, "question": text})
         for e in run._run_tool(live, tc):
             yield e
             r = e["result"]
@@ -668,6 +697,10 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
                             for x in r["relationships"]) or "No shared key columns were found between your datasets."
         else:
             msg = r["verdict"] + "\n\n" + " ".join(r["notes"])
+        if continued:
+            msg = f"*{continued[:1].upper()}{continued[1:]}:*\n\n{msg}"
+        if "error" not in r and (unused := _not_applied(call, text, name, ds)):
+            msg += f"\n\n> {unused}"
         if prefs.teach and "error" not in r and call[0] in _HOW:
             msg += f"\n\n**How it works:** {_HOW[call[0]]}"
         yield run._emit({"type": "message", "text": msg, "unsupported": []})
