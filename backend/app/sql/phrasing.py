@@ -34,9 +34,34 @@ bigger smaller higher lower larger greater equal least max min avg sum aov break
 answer calculate compute display present long longer longest short shorter shortest spend spends worth figure figures performance performed perform
 performs generally usually normally common popular frequent frequently whole combined altogether summary period dates date ago past previous
 change changed never zero nothing exceed exceeds exceeding least atleast
-fewest better worse scored score than having exact exactly tenure stay stayed staying charged charge charges cost costs costing
+excluding except fewest better worse scored score than having exact exactly tenure stay stayed staying charged charge charges cost costs costing
 q1 q2 q3 q4 jan feb mar apr may jun jul aug sep sept oct nov dec don doesn didn isn aren wasn haven hasn won re ve ll
 """.split())
+# Talk around a question. Nothing here can name a column, a value or a condition; words that could ("late", "profit",
+# "early", "online", "refund") must stay out, because leaving them out of an answer has to be reported.
+_CHATTY = set("""
+hey hello hiya okay well sure thanks thank thx kindly guys guy team folks everybody somebody anybody buddy sir madam dear friend friends
+wondering wonder curious wish hope hoping needed wanting wanted trying try tried help helps helping check checking checked guess think thought
+thinking believe suppose heard hear say saying tell telling told ask asking asked question questions answer explain idea ideas clue sense
+matter matters interested interesting important useful quick fast moment second seconds minute bit little lot lots bunch plenty couple few several
+big huge massive tiny small great nice fine okay bad really very quite pretty rather too also just simply maybe perhaps probably please
+terms regarding concerning regards respect based basis according accordance depending related relation relative compared comparing against
+kind kinds sort sorts type types way ways manner thing stuff piece pieces part parts side sides group groups grouped overall general generally
+receive received receives receiving gotten getting obtain obtained collect collected bringing brought generate generating produce produced
+happen happening occurs occurred seen looks looked seems seem appear appears turn turned turns end ended ending start started starting
+number numbers figure stats statistic statistics info information detail details report view display displayed listing
+usual usually normal regular average typically currently presently nowadays lately recently mostly mainly chiefly
+actual exact precise approximate approx around nearly almost about roughly close
+having being gone went came coming stand stands standing sit sits run runs running work works worked working going
+any anything everything nothing whichever whatever whoever wherever someone people persons human humans
+would should could might must shall can cannot let lets supposed able
+also then than thus hence therefore however though although because since while still already yet again once twice
+""".split()) - {"regular", "recently", "lately", "new"}
+_NOT_FILLER = {"early", "family", "supply", "july", "weekly", "daily", "assembly", "elderly", "italy", "recently", "yearly", "friendly", "online"}
+_CHAT_SPELLING = {"mny": "many", "hw": "how", "wat": "what", "wht": "what", "wich": "which", "whch": "which", "ppl": "people", "pls": "please",
+                  "plz": "please", "avrg": "average", "nd": "and", "frm": "from", "tht": "that", "thr": "there", "cust": "customers", "qty": "quantity"}
+# Another name for a column, used only when the data has the column and not the word: (end of the column name, words)
+_COLUMN_WORDS = [("region", r"areas?|zones?|territor(?:y|ies)"), ("contract", r"plans?|packages?"), ("section", r"batch(?:es)?")]
 _ENDINGS = ("s", "es", "ed", "d", "ing", "ly", "er", "r", "al")
 
 _VALUE_WORDS = {
@@ -125,6 +150,23 @@ def adapt(text: str, profile: dict) -> str:
     cols = profile["column_profiles"]
     values, names = _value_words(profile), _column_words(profile)
     out = text.replace("\u2019", "'")
+    out = re.sub(r"\b[a-z]{2,5}\b", lambda m: _CHAT_SPELLING.get(m[0].lower(), m[0]) if m[0].lower() not in names | values else m[0], out, flags=re.I)
+    out = re.sub(r"\bi mean\b|\bin terms of\b|\bgoing by\b", " ", out, flags=re.I)
+    out = re.sub(r"\bstrongest\b", "highest", re.sub(r"\b(?:weakest|poorest)\b", "lowest", out, flags=re.I), flags=re.I)
+    out = re.sub(r"\b(?:not including|not counting|leaving out|apart from|other than|except for|ignoring|but not)\b", "excluding", out, flags=re.I)
+    for ending, words in _COLUMN_WORDS:
+        if ending in names:
+            out = re.sub(rf"\b(?:{words})\b", lambda m: m[0] if m[0].lower() in names | values else ending, out, flags=re.I)
+    if m := re.search(r"\b(?:what|which) (?:kind|type|sort|group)s? of (\w+)", out, re.I):  # "type of customer" -> customer_segment
+        noun = m[1].lower().rstrip("s")
+        col = next((c["name"] for c in cols if re.fullmatch(rf"{re.escape(noun)}_(?:segment|type|category|group|class|tier)", c["name"].lower())), None)
+        out = out[:m.start()] + f"which {col.replace('_', ' ') if col else m[1]}" + out[m.end():]
+    out = re.sub(rf"^.*?\bthe (?:student|person|customer|employee|pupil|child|kid)\s+(?:with|having|who (?:has|got|scored))\s+(?:the )?"
+                 r"(?=(?:second |third )?(?:highest|lowest|best|worst|most|least|biggest)\b)", "who has the ", out, flags=re.I)
+    if "student" in names:
+        out = re.sub(r"\b(?:kids|children|pupils)\b|\b(?:the|whole|entire) class\b", "students", out, flags=re.I)
+    if any(re.search(r"(^|_)(customer|client|user)_?id$", c["name"].lower()) for c in cols):
+        out = re.sub(r"\b(?:shopper|subscriber|consumer|client|member|folk)s\b", lambda m: m[0] if {m[0].lower(), m[0].lower()[:-1]} & (names | values) else "customers", out, flags=re.I)
     for c in cols:  # "don't have internet" -> the value "No internet"
         for v in c.get("top_values") or []:
             if m := re.fullmatch(r"no (\w+(?: \w+)?)", str(v["value"]), re.I):
@@ -144,12 +186,15 @@ def adapt(text: str, profile: dict) -> str:
             out = re.sub(r"\b(who|that|which)\s+(?:have\s+|has\s+|had\s+)?(?:stay(?:ed|s)?|remain(?:ed|s)?)\b", r"\1 have not churned", out, flags=re.I)
     tenure = [c["name"] for c in cols if c["semantic_type"] == "numeric" and "tenure" in c["name"].lower()]
     if len(tenure) == 1:
+        out = re.sub(r"\b(longest|shortest)\b(?: (?:time|period|stretch))?(.*?)\b(?:been with us|stay(?:ed)?(?: with us)?|with us)\b(?: in (?:months|years|days))?",
+                     lambda m: f"{'highest' if m[1].lower() == 'longest' else 'lowest'} {tenure[0].replace('_', ' ')}{m[2]}", out, flags=re.I)
         out = re.sub(r"\bhow long (?:do|does|did|have|has)\b(.*?)\b(?:stay(?:ed)?|remain(?:ed)?|been)\b(?: with us| customers?)?",
                      lambda m: f"average {tenure[0].replace('_', ' ')} of{m[1]}", out, flags=re.I)
     monthly = next((c["name"] for c in cols if c["semantic_type"] == "numeric" and "monthly" in c["name"].lower()
                     and _MONEY.search(c["name"])), None)
     if monthly:
         said = monthly.replace("_", " ")
+        out = re.sub(r"\b(?:pays?|paying|spends?|billed)\s+(?:us\s+)?(?:each|every|per|a)\s+month\b", said, out, flags=re.I)
         out = re.sub(r"\b(?:bills?|fees?|charges?|payments?)\s+(?:per|a|each|every)\s+month\b|\bmonthly\s+(?:bills?|fees?|payments?)\b", said, out, flags=re.I)
     if "people" not in names and any(re.search(r"(^|_)(customer|client|user)_?id$", c["name"].lower()) for c in cols):
         out = re.sub(r"\bpeople\b", "customers", out, flags=re.I)
@@ -157,8 +202,8 @@ def adapt(text: str, profile: dict) -> str:
 
 
 def not_understood(question: str, profile: dict) -> list[str]:
-    known = vocabulary(profile) | PARSER_WORDS | _ORDINARY
+    known = vocabulary(profile) | PARSER_WORDS | _ORDINARY | _CHATTY
     if any(_CHURN.match(c["name"]) for c in profile["column_profiles"]):
         known |= {"leave", "leaving", "left", "quit", "cancel", "cancelled"}
     words = re.findall(r"(?<![\w'])[a-z]{3,}(?![\w'])", question.lower().replace("_", " "))
-    return list(dict.fromkeys(w for w in words if not _known(w, known)))
+    return list(dict.fromkeys(w for w in words if not _known(w, known) and not (w.endswith("ly") and len(w) > 5 and w not in _NOT_FILLER)))

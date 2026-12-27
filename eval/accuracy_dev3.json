@@ -1,0 +1,242 @@
+[
+ {
+  "id": "f01",
+  "kind": "en",
+  "question": "hey can you quickly tell me the overall revenue we generated",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)), 0) FROM retail_sales"
+ },
+ {
+  "id": "f02",
+  "kind": "en",
+  "question": "roughly how many orders did we receive altogether",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM retail_sales"
+ },
+ {
+  "id": "f03",
+  "kind": "en",
+  "question": "which area brings in the least revenue",
+  "gold": "SELECT region FROM retail_sales  GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) ASC LIMIT 1"
+ },
+ {
+  "id": "f04",
+  "kind": "en",
+  "question": "what's the usual price of a clothing item",
+  "gold": "SELECT ROUND(AVG(unit_price), 2) FROM retail_sales WHERE product_category='Clothing'"
+ },
+ {
+  "id": "f05",
+  "kind": "en",
+  "question": "how popular is UPI, i mean how many orders used it",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM retail_sales WHERE payment_method='UPI'"
+ },
+ {
+  "id": "f06",
+  "kind": "en",
+  "question": "tell me which type of customer spends the most overall",
+  "gold": "SELECT customer_segment FROM retail_sales  GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) DESC LIMIT 1"
+ },
+ {
+  "id": "f07",
+  "kind": "en",
+  "question": "how did we do in june 2024 in terms of sales",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)), 0) FROM retail_sales WHERE strftime(order_date,'%Y-%m')='2024-06'"
+ },
+ {
+  "id": "f08",
+  "kind": "en",
+  "question": "which quarter was strongest in 2023",
+  "gold": "SELECT strftime(date_trunc('quarter',order_date),'%Y-%m-%d') FROM retail_sales WHERE year(order_date)=2023 GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) DESC LIMIT 1"
+ },
+ {
+  "id": "f09",
+  "kind": "en",
+  "question": "give me the number of orders placed by budget shoppers",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM retail_sales WHERE customer_segment='Budget'"
+ },
+ {
+  "id": "f10",
+  "kind": "en",
+  "question": "sales not including groceries please",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)), 0) FROM retail_sales WHERE product_category<>'Groceries'"
+ },
+ {
+  "id": "f11",
+  "kind": "en",
+  "question": "what kind of products do people buy most often",
+  "gold": "SELECT product_category FROM retail_sales  GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1"
+ },
+ {
+  "id": "f12",
+  "kind": "en",
+  "question": "how big was the average discount in the east",
+  "gold": "SELECT ROUND(AVG(discount), 3) FROM retail_sales WHERE region='East'"
+ },
+ {
+  "id": "f13",
+  "kind": "en",
+  "question": "how many units of electronics went out in 2024",
+  "gold": "SELECT ROUND(SUM(quantity), 0) FROM retail_sales WHERE product_category='Electronics' AND year(order_date)=2024"
+ },
+ {
+  "id": "f14",
+  "kind": "en",
+  "question": "which month had the lowest number of orders",
+  "gold": "SELECT strftime(order_date,'%Y-%m') FROM retail_sales  GROUP BY 1 ORDER BY COUNT(*) ASC LIMIT 1"
+ },
+ {
+  "id": "f15",
+  "kind": "en",
+  "question": "how many subscribers do we currently have on fiber",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM customer_churn WHERE internet_service='Fiber'"
+ },
+ {
+  "id": "f16",
+  "kind": "en",
+  "question": "what does a typical customer pay each month",
+  "gold": "SELECT ROUND(AVG(monthly_charges), 2) FROM customer_churn"
+ },
+ {
+  "id": "f17",
+  "kind": "en",
+  "question": "what share of customers churned",
+  "gold": "SELECT ROUND(100.0*AVG(CASE WHEN churn='Yes' THEN 1 ELSE 0 END), 1) FROM customer_churn"
+ },
+ {
+  "id": "f18",
+  "kind": "en",
+  "question": "which group complains more, men or women, going by support tickets",
+  "gold": "SELECT gender FROM customer_churn  GROUP BY 1 ORDER BY AVG(support_tickets) DESC LIMIT 1"
+ },
+ {
+  "id": "f19",
+  "kind": "en",
+  "question": "how many people are on a one year plan",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM customer_churn WHERE contract='One year'"
+ },
+ {
+  "id": "f20",
+  "kind": "en",
+  "question": "what is the longest time any customer has been with us in months",
+  "gold": "SELECT ROUND(MAX(tenure_months), 0) FROM customer_churn"
+ },
+ {
+  "id": "f21",
+  "kind": "en",
+  "question": "customers who never raised a support ticket, how many are there",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM customer_churn WHERE support_tickets=0"
+ },
+ {
+  "id": "f22",
+  "kind": "en",
+  "question": "what's the churn like for month-to-month folks",
+  "gold": "SELECT ROUND(100.0*AVG(CASE WHEN churn='Yes' THEN 1 ELSE 0 END), 1) FROM customer_churn WHERE contract='Month-to-month'"
+ },
+ {
+  "id": "f23",
+  "kind": "en",
+  "question": "name the student with the best english score",
+  "gold": "SELECT \"Student Name\" FROM student_marks ORDER BY \"English Marks\" DESC LIMIT 1"
+ },
+ {
+  "id": "f24",
+  "kind": "en",
+  "question": "what percentage of the class passed",
+  "gold": "SELECT ROUND(100.0*AVG(CASE WHEN Result='Pass' THEN 1 ELSE 0 END), 1) FROM student_marks"
+ },
+ {
+  "id": "f25",
+  "kind": "en",
+  "question": "how many kids are in section A",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM student_marks WHERE Section='A'"
+ },
+ {
+  "id": "f26",
+  "kind": "en",
+  "question": "which section is weakest in maths",
+  "gold": "SELECT Section FROM student_marks  GROUP BY 1 ORDER BY AVG(\"Maths Marks\") ASC LIMIT 1"
+ },
+ {
+  "id": "f27",
+  "kind": "en",
+  "question": "how many students got below 40 in english",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM student_marks WHERE \"English Marks\"<40"
+ },
+ {
+  "id": "f28",
+  "kind": "en",
+  "question": "how is attendance on average for section B",
+  "gold": "SELECT ROUND(AVG(\"Attendance %\"), 1) FROM student_marks WHERE Section='B'"
+ },
+ {
+  "id": "f29",
+  "kind": "hi",
+  "question": "bhai total sales kitni hui abhi tak",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)), 0) FROM retail_sales"
+ },
+ {
+  "id": "f30",
+  "kind": "hi",
+  "question": "sabse zyada kaunsa payment method use hota hai",
+  "gold": "SELECT payment_method FROM retail_sales WHERE payment_method IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1"
+ },
+ {
+  "id": "f31",
+  "kind": "hi",
+  "question": "north region me kitne order aaye the",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM retail_sales WHERE region='North'"
+ },
+ {
+  "id": "f32",
+  "kind": "hi",
+  "question": "ek customer har mahine average kitna deta hai",
+  "gold": "SELECT ROUND(AVG(monthly_charges), 2) FROM customer_churn"
+ },
+ {
+  "id": "f33",
+  "kind": "hi",
+  "question": "section B ka maths me average kitna hai",
+  "gold": "SELECT ROUND(AVG(\"Maths Marks\"), 2) FROM student_marks WHERE Section='B'"
+ },
+ {
+  "id": "f34",
+  "kind": "hi",
+  "question": "kitne ladke fail ho gaye",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM student_marks WHERE Gender='Male' AND Result='Fail'"
+ },
+ {
+  "id": "f35",
+  "kind": "hi",
+  "question": "clothing ki sales 2024 me kitni thi",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)), 0) FROM retail_sales WHERE product_category='Clothing' AND year(order_date)=2024"
+ },
+ {
+  "id": "f36",
+  "kind": "hi",
+  "question": "kaunsi category sabse kam bikti hai",
+  "gold": "SELECT product_category FROM retail_sales  GROUP BY 1 ORDER BY SUM(quantity) ASC LIMIT 1"
+ },
+ {
+  "id": "f37",
+  "kind": "typo",
+  "question": "how mny ordrs were paid with crad",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM retail_sales WHERE payment_method='Card'"
+ },
+ {
+  "id": "f38",
+  "kind": "none",
+  "question": "how much profit did we make on electronics",
+  "gold": null
+ },
+ {
+  "id": "f39",
+  "kind": "none",
+  "question": "which delivery partner is the slowest",
+  "gold": null
+ },
+ {
+  "id": "f40",
+  "kind": "none",
+  "question": "how many students play cricket",
+  "gold": null
+ }
+]

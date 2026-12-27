@@ -235,7 +235,7 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     single_order = "order" in roles and "revenue" in metrics and special.SINGLE_ORDER.search(q)
     per_order = bool(quantity and "order" in roles and special.PER_ORDER.search(q) and re.search(r"\b(average|avg|mean|typical|how many)\b", q))
     names_group = any(_mentions(q, toks, d) for d in dims) or _entity_column(q, cols) is not None \
-        or any(re.search(rf"\b{k}\b", q) for k in TIME_GRAINS)
+        or bool(dates) and any(re.search(rf"\b{k}\b", q) for k in TIME_GRAINS)
     boolean_cols = [c["name"] for c in cols if c["semantic_type"] == "boolean"
                     and {str(v["value"]).lower() for v in c.get("top_values", [])} <= FLAG_VALUES]
     flags = [b for b in boolean_cols if _mentions(q, toks, b)  # "survival rate" -> survived
@@ -291,6 +291,8 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
             measure, alias = f"SUM({col})", f"total_{col}"
     elif quantity and re.search(r"\bunits\b|\bitems? sold\b", q):
         measure, alias = f"SUM({quantity})", "units_sold"
+    elif "order_count" in metrics and re.search(r"\b(?:how many|number of|count of|total)\s+(?:\w+\s+){0,2}?(?:orders|transactions|purchases)\b", q):
+        measure, alias = metrics["order_count"], "orders"  # "number of orders placed by customers" counts orders
     elif re.search(r"customers?|buyers?|clients?", q) and re.search(r"how many|number|count|unique", q) \
             and "customer_count" in metrics:
         measure, alias = metrics["customer_count"], "customers"
@@ -298,6 +300,8 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         measure, alias = metrics["order_count"], "orders"
     elif rate_col:
         measure, alias = metrics[f"{rate_col}_rate"], f"{rate_col}_rate"
+    elif "revenue" in metrics and "order" in roles and names_group and re.search(r"\b(best|worst|highest|lowest)\b", q):
+        measure, alias = metrics["revenue"], "revenue"  # "our best month" is about sales, not about the number of rows
     if re.search(r"\brate\b", q) and not alias.endswith("_rate") and "rate" not in alias:
         notes.append("I could not tell which rate you mean, so this is not a rate. Try naming a yes/no column.")
     small = alias.endswith("_rate") or any(  # two decimals would hide the differences between shares
@@ -326,7 +330,7 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
         entity = _entity_column(q, cols)
         if entity and entity[0] != rate_col:
             group_dims = [entity[0]]
-            if entity[0].lower() not in {entity[1], f"{entity[1]}_id", f"{entity[1]}_name"}:
+            if entity[1] not in {_stem(w) for w in entity[0].lower().split("_")}:  # "category" is plainly product_category
                 notes.append(f"There is no separate \"{entity[1]}\" column, so results are grouped by "
                              f"{entity[0].replace('_', ' ')}.")
     select, group_by, order = [], [], f"{alias} DESC"
@@ -346,7 +350,7 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     select.append(f"{measure} AS {alias}")
 
     value_where = value_conditions(q, cols, {rate_col} if rate_measured else set())
-    if re.search(r"\b(than|versus|vs|compared?|difference)\b|\bor\b.*\b(more|less|most|least|higher|lower|better|worse)\b", q) and not group_dims:
+    if re.search(r"\b(than|versus|vs|compared?|difference)\b|\bor\b.*\b(more|less|most|least|higher|lower|better|worse)\b|\b(more|less|higher|lower|better|worse)\b.*\bor\b", q) and not group_dims:
         pair = next((w for w in value_where if " IN (" in w and " NOT " not in w), None)
         if pair:  # "higher on Fiber than on DSL": show both sides
             group_dims = [pair.split(" ")[0]]

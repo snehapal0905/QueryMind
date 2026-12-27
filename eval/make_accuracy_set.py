@@ -1,8 +1,8 @@
 """Everyday English and Hinglish questions with gold SQL, written before the parser was run on them.
 
-    python eval/make_accuracy_set.py     # writes accuracy_dev.json, accuracy_dev2.json, accuracy_locked.json, data/student_marks.csv
+    python eval/make_accuracy_set.py     # writes accuracy_dev.json, accuracy_dev2.json, accuracy_dev3.json, accuracy_locked.json, data/student_marks.csv
 
-dev, dev2 : may be used to find and fix problems.
+dev, dev2, dev3 : may be used to find and fix problems.
 locked : only for scoring. Do not read its failures and then fix them; write a new set instead.
 
 Each entry is (id, language, question, gold SQL). A gold row's first value is the answer; the rest must appear too.
@@ -104,6 +104,51 @@ DEV2 = [
 ]
 
 
+# Third tuning set: chatty wording the data can answer, to find warnings on right answers. Written before it was run.
+DEV3 = [
+    ("f01", "en", "hey can you quickly tell me the overall revenue we generated", one(f"SUM({REV})", R)),
+    ("f02", "en", "roughly how many orders did we receive altogether", one("COUNT(*)", R)),
+    ("f03", "en", "which area brings in the least revenue", top("region", R, f"SUM({REV})", asc=True)),
+    ("f04", "en", "what's the usual price of a clothing item", one("AVG(unit_price)", R, "product_category='Clothing'", 2)),
+    ("f05", "en", "how popular is UPI, i mean how many orders used it", one("COUNT(*)", R, "payment_method='UPI'")),
+    ("f06", "en", "tell me which type of customer spends the most overall", top("customer_segment", R, f"SUM({REV})")),
+    ("f07", "en", "how did we do in june 2024 in terms of sales", one(f"SUM({REV})", R, "strftime(order_date,'%Y-%m')='2024-06'")),
+    ("f08", "en", "which quarter was strongest in 2023", top("strftime(date_trunc('quarter',order_date),'%Y-%m-%d')", R, f"SUM({REV})", "year(order_date)=2023")),
+    ("f09", "en", "give me the number of orders placed by budget shoppers", one("COUNT(*)", R, "customer_segment='Budget'")),
+    ("f10", "en", "sales not including groceries please", one(f"SUM({REV})", R, "product_category<>'Groceries'")),
+    ("f11", "en", "what kind of products do people buy most often", top("product_category", R, "COUNT(*)")),
+    ("f12", "en", "how big was the average discount in the east", one("AVG(discount)", R, "region='East'", 3)),
+    ("f13", "en", "how many units of electronics went out in 2024", one("SUM(quantity)", R, "product_category='Electronics' AND year(order_date)=2024")),
+    ("f14", "en", "which month had the lowest number of orders", top("strftime(order_date,'%Y-%m')", R, "COUNT(*)", asc=True)),
+    ("f15", "en", "how many subscribers do we currently have on fiber", one("COUNT(*)", C, "internet_service='Fiber'")),
+    ("f16", "en", "what does a typical customer pay each month", one("AVG(monthly_charges)", C, digits=2)),
+    ("f17", "en", "what share of customers churned", one("100.0*AVG(CASE WHEN churn='Yes' THEN 1 ELSE 0 END)", C, digits=1)),
+    ("f18", "en", "which group complains more, men or women, going by support tickets", top("gender", C, "AVG(support_tickets)")),
+    ("f19", "en", "how many people are on a one year plan", one("COUNT(*)", C, "contract='One year'")),
+    ("f20", "en", "what is the longest time any customer has been with us in months", one("MAX(tenure_months)", C)),
+    ("f21", "en", "customers who never raised a support ticket, how many are there", one("COUNT(*)", C, "support_tickets=0")),
+    ("f22", "en", "what's the churn like for month-to-month folks", one("100.0*AVG(CASE WHEN churn='Yes' THEN 1 ELSE 0 END)", C, "contract='Month-to-month'", 1)),
+    ("f23", "en", "name the student with the best english score", 'SELECT "Student Name" FROM student_marks ORDER BY "English Marks" DESC LIMIT 1'),
+    ("f24", "en", "what percentage of the class passed", one("100.0*AVG(CASE WHEN Result='Pass' THEN 1 ELSE 0 END)", S, digits=1)),
+    ("f25", "en", "how many kids are in section A", one("COUNT(*)", S, "Section='A'")),
+    ("f26", "en", "which section is weakest in maths", top("Section", S, 'AVG("Maths Marks")', asc=True)),
+    ("f27", "en", "how many students got below 40 in english", one("COUNT(*)", S, '"English Marks"<40')),
+    ("f28", "en", "how is attendance on average for section B", one('AVG("Attendance %")', S, "Section='B'", 1)),
+    ("f29", "hi", "bhai total sales kitni hui abhi tak", one(f"SUM({REV})", R)),
+    ("f30", "hi", "sabse zyada kaunsa payment method use hota hai", top("payment_method", R, "COUNT(*)", "payment_method IS NOT NULL")),
+    ("f31", "hi", "north region me kitne order aaye the", one("COUNT(*)", R, "region='North'")),
+    ("f32", "hi", "ek customer har mahine average kitna deta hai", one("AVG(monthly_charges)", C, digits=2)),
+    ("f33", "hi", "section B ka maths me average kitna hai", one('AVG("Maths Marks")', S, "Section='B'", 2)),
+    ("f34", "hi", "kitne ladke fail ho gaye", one("COUNT(*)", S, "Gender='Male' AND Result='Fail'")),
+    ("f35", "hi", "clothing ki sales 2024 me kitni thi", one(f"SUM({REV})", R, "product_category='Clothing' AND year(order_date)=2024")),
+    ("f36", "hi", "kaunsi category sabse kam bikti hai", top("product_category", R, "SUM(quantity)", asc=True)),
+    ("f37", "typo", "how mny ordrs were paid with crad", one("COUNT(*)", R, "payment_method='Card'")),
+    ("f38", "none", "how much profit did we make on electronics", None),
+    ("f39", "none", "which delivery partner is the slowest", None),
+    ("f40", "none", "how many students play cricket", None),
+]
+
+
 LOCKED = [
     ("k01", "en", "how much money did we make in 2024", one(f"SUM({REV})", R, "year(order_date)=2024")),
     ("k02", "en", "what sells the least, by units", top("product_category", R, "SUM(quantity)", asc=True)),
@@ -161,6 +206,6 @@ if __name__ == "__main__":
     (HERE / "data").mkdir(exist_ok=True)
     with open(HERE / "data" / "student_marks.csv", "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows([header, *rows])
-    for name, items in (("dev", DEV), ("dev2", DEV2), ("locked", LOCKED)):
+    for name, items in (("dev", DEV), ("dev2", DEV2), ("dev3", DEV3), ("locked", LOCKED)):
         out = [{"id": i, "kind": k, "question": q, "gold": g} for i, k, q, g in items]
         (HERE / f"accuracy_{name}.json").write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

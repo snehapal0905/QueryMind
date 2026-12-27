@@ -402,7 +402,7 @@ def _pick_dataset(db: Session, text: str, open_id: int | None = None):
 
 # What people do in sales data. "Customers who bought" is then not about a table that merely has customers in its name.
 _BUYING = re.compile(r"\b(?:bought|buy|buying|purchased?|ordered|orders?|sold|sell|selling|shopped)\b")
-_SPENDING = re.compile(r"\b(?:spent|spend|spending|spenders?)\b")
+_SPENDING = re.compile(r"\b(?:spent|spends?|spending|spenders?)\b")
 
 
 def _rank_datasets(db: Session, text: str, open_id: int | None = None) -> list[tuple[float, tuple]]:
@@ -438,6 +438,8 @@ def _rank_datasets(db: Session, text: str, open_id: int | None = None) -> list[t
         buying = _BUYING.search(adapted.lower()) or open_id is None and _SPENDING.search(adapted.lower())  # "spend" also fits a monthly bill
         total += 4 * bool(buying and {"revenue", "order_count"} & {x["name"] for x in tools.data.infer_metrics(name, cols)}
                           and "order" in vocab)
+        # Revenue is what orders add up to; a table with only a monthly bill fits that word less well.
+        total += bool("order" in vocab and re.search(r"\b(?:revenue|sales|turnover)\b", adapted.lower()))
         ranked.append((total, (name, ds)))
     return sorted(ranked, key=lambda r: -r[0])
 

@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 p = argparse.ArgumentParser()
-p.add_argument("--set", default="dev", choices=["dev", "dev2", "locked"])
+p.add_argument("--set", default="dev", choices=["dev", "dev2", "dev3", "locked"])
 p.add_argument("--model", default="builtin")
 p.add_argument("--only", default="")
 p.add_argument("--all", action="store_true", help="dev: show right answers too")
@@ -95,7 +95,7 @@ for q in json.loads((ROOT / f"eval/accuracy_{args.set}.json").read_text(encoding
     tally[verdict] += 1
     cautious += right and warned and gold is not None
     by_kind.setdefault(q["kind"], Counter())[verdict] += 1
-    if args.set != "locked" and (args.all or not right):
+    if args.set != "locked" and (args.all or not right or warned and gold is not None):
         ran = next((e["result"].get("sql") or e["name"] for e in reversed(events) if e["type"] == "tool_result" and isinstance(e.get("result"), dict)), "")
         print(f"[{q['id']} {verdict}] {q['question']}\n   gold: {gold}\n   said: {text[:700]!r}\n   ran:  {' '.join(str(ran).split())[:300]}")
 print(json.dumps({"set": args.set, "model": args.model, **tally, "total": sum(tally.values()), "cautious": cautious,

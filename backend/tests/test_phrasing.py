@@ -114,3 +114,25 @@ def test_what_the_sql_does_not_do_is_said(question, profile, warning):
 
 def test_a_number_condition_is_not_a_missing_difference():
     assert not sql("how many customers have tenure less than 5 months", TELECOM)["notes"]
+
+
+@pytest.mark.parametrize("question, profile, part", [
+    ("hey can you quickly tell me roughly how many orders we received altogether", SALES, "COUNT(DISTINCT order_id)"),
+    ("give me the number of orders placed by our shoppers", SALES, "COUNT(DISTINCT order_id)"),
+    ("which area brings in the least revenue", SALES, "GROUP BY region"),
+    ("sales not including west please", SALES, "region <> 'West'"),
+    ("which month was strongest", SALES, "AS revenue"),
+    ("how many subscribers do we currently have on fiber, i mean in total", TELECOM, "internet_service = 'Fiber'"),
+    ("what does a typical customer pay each month", TELECOM, "AVG(monthly_charges)"),
+    ("what is the longest time any customer has been with us in months", TELECOM, "MAX(tenure_months)"),
+    ("name the student with the best maths score", CLASS, "SELECT student_name"),
+    ("how many kids are in section A", CLASS, "section = 'A'"),
+])
+def test_chatty_wording_is_answered_without_a_warning(question, profile, part):
+    out = sql(question, profile)
+    assert part in out["sql"] and not out["notes"], out
+
+
+@pytest.mark.parametrize("word", ["profit", "late", "early", "cricket", "online", "refund", "delivered", "family", "city", "age"])
+def test_words_that_could_name_data_are_still_reported(word):
+    assert word in not_understood(f"hey how many {word} orders did we roughly get", SALES)

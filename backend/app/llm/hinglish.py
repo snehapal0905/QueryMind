@@ -17,6 +17,9 @@ _STEPS: list[tuple[str, str]] = [
     # "west aur east me se kaha zyada": a choice between two
     (r"\b([\w-]+)\s+(?:aur|ya)\s+([\w-]+)\s+(?:mein|me|mai)\s+(?:se\s+)?(?:kaha+n?|kis\s*(?:me|mein|ka|ki|ke)?|kaun\s*s?[aei]?|kons[aei])\b", r"\1 or \2"),
     (r"\bkitn[ei]\s+k[aei]\s+(?:hai|tha|thi|the|h)\b", " "),
+    (r"\bhar\s+mahine\b(.*?)\b(?:deta|dete|deti|bharta|bharte|bharti)\b", r"\1 pays every month"),
+    (r"\bbik(?:ta|ti|te|a|e|i)\b", "units sold"),
+    (r"\b(average|avg|ausat)\s+kitn[aei]\b", r"\1"),
     (r"\bpais[aeo]n?\b", "money"),
     (r"\bladki(?:y+a+n?|yon?|on)?\b", "girls"), (r"\bladk(?:e|a|on?)\b", "boys"),
     (r"\bsabse\s+(?:zyada|jyada|jyaada|zyaada|bad[aei]|unch[ae]|mehng[ae]|accha|achha)\b", "highest"),

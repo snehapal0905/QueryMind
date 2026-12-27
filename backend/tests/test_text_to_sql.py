@@ -15,8 +15,8 @@ def test_rule_based_sql_answers_common_questions(client, retail, question, expec
     from app.sql.executor import safe_execute
     from app.sql.generator import rule_based_sql
 
-    db = SessionLocal()
-    ds = db.get(Dataset, retail["id"])
+    with SessionLocal() as db:
+        ds = db.get(Dataset, retail["id"])
     gen = rule_based_sql(question, ds.table_name, ds.profile)
     out = safe_execute(None, ds, gen["sql"])
     assert out["ok"], out["errors"]
@@ -40,7 +40,8 @@ def test_rule_based_sql_output_shape(request, fixture, question, columns):
     from app.sql.executor import safe_execute
     from app.sql.generator import rule_based_sql
 
-    ds = SessionLocal().get(Dataset, request.getfixturevalue(fixture)["id"])
+    with SessionLocal() as db:
+        ds = db.get(Dataset, request.getfixturevalue(fixture)["id"])
     out = safe_execute(None, ds, rule_based_sql(question, ds.table_name, ds.profile)["sql"])
     assert out["ok"], out["errors"]
     assert out["result"]["columns"] == columns

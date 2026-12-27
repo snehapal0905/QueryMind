@@ -42,7 +42,8 @@ GOLD = [
 def _dataset(info):
     from app.database import SessionLocal
     from app.database.models import Dataset
-    return SessionLocal().get(Dataset, info["id"])
+    with SessionLocal() as db:  # an unclosed session keeps a pooled connection
+        return db.get(Dataset, info["id"])
 
 
 def _ask(info, question):
