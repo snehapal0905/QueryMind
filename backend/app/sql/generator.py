@@ -588,6 +588,8 @@ def _rules_sql(question: str, table: str, profile: dict) -> dict:
     expl = f"Computes {alias.replace('_', ' ')}" + (f" by {', '.join(group_dims)}" if group_dims else "") \
         + (f" per {grain}" if grain and dates else "") + (f" where {' and '.join(where)}" if where else "") \
         + (f", and keeps only place {place} (equal values share a place)" if place and group_by else "") + "."
+    if "revenue" in alias and (parts := re.fullmatch(r"\w+\((.*[*].*)\)", raw_measure)):
+        expl += f" Revenue is {parts[1].replace('*', '×')}."
     if day_type:
         expl = expl[:-1] + ", for weekends and weekdays." + (" A week has 5 weekdays and 2 weekend days, so a total is not a fair comparison." if re.match(r"(SUM|COUNT)\(", raw_measure) else "")
     return {"sql": sql, "explanation": expl, "generator": "rule-based", "notes": notes}

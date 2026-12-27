@@ -359,6 +359,33 @@ def clean_dataset(ctx: ToolContext, dataset: DatasetRef,
 
 
 @tool(risk="write")
+def prepare_data(ctx: ToolContext, dataset: DatasetRef,
+                 keep: Annotated[str | None, Field(description="SQL condition: keep only these rows")] = None,
+                 remove: Annotated[str | None, Field(description="SQL condition: remove these rows")] = None,
+                 drop_missing: Annotated[list[str] | None, Field(description="Remove rows with a missing value in these columns; [\"*\"] for any")] = None,
+                 remove_outliers: Annotated[list[str] | None, Field(description="Remove rows outside 1.5 x IQR in these columns")] = None,
+                 drop_columns: list[str] | None = None, keep_columns: list[str] | None = None,
+                 rename: Annotated[dict[str, str] | None, Field(description="{old: new}")] = None,
+                 fill: Annotated[dict[str, str] | None, Field(description="{column: mean, median, mode or a value} for missing cells")] = None,
+                 scale: Annotated[dict[str, Literal["normalize", "standardize", "log"]] | None, Field(description="Adds a scaled column")] = None,
+                 one_hot: Annotated[list[str] | None, Field(description="Adds one 0/1 column per value")] = None) -> dict:
+    """Make a prepared copy of a dataset: choose rows and columns, rename, fill, scale, encode. The original is never changed."""
+    from app.services import prepare
+    name, ds, df = frame(ctx, dataset)
+    try:
+        out, log = prepare.run(df, name, keep, remove, drop_missing, remove_outliers, drop_columns, keep_columns, rename, fill, scale, one_hot)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    made = save_frame(ctx, out, _copy_name(ctx, name, "prepared"))
+    # Metrics are worked out from column names, so a rename can change what "revenue" means.
+    before = {m["name"]: m["sql"] for m in infer_metrics("t", catalog.columns(ds))}
+    after = {m["name"]: m["sql"] for m in infer_metrics("t", catalog.columns(catalog.tables(ctx.db)[made["table"]]))}
+    if before.get("revenue") and before["revenue"] != after.get("revenue") and (rename or drop_columns or keep_columns):
+        log.append(f"**Take care:** revenue was {before['revenue']} and is now " + (after.get("revenue") or "not known") + ", because it is worked out from the column names")
+    return {"new_dataset": made, "made_from": ds.id, "changes": log}
+
+
+@tool(risk="write")
 def add_column(ctx: ToolContext, dataset: DatasetRef,
                name: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,40}$")],
                expression: Annotated[str, Field(description="DuckDB SQL giving one value per row, such as quantity * unit_price")]) -> dict:

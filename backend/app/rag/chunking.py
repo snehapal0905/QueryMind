@@ -44,6 +44,19 @@ def column_roles(columns: list[dict]) -> dict[str, str]:
     return roles
 
 
+def _after_discount(gross: str, col: dict) -> str:
+    """0.1 is a share, 10 a percentage and 250 an amount of money. An empty discount is no discount."""
+    name, top = col["name"], col.get("max")
+    value = f"COALESCE({name}, 0)" if col.get("missing") else name
+    said = name.lower()
+    amount, percent = re.search(r"amount|amt|value|_rs$|inr|usd", said), re.search(r"pct|percent", said)
+    if top is None or top <= 1 and not amount:
+        return f"{gross} * (1 - {value})"
+    if not amount and (percent or top <= 100):
+        return f"{gross} * (1 - {value} / 100)"
+    return f"({gross} - {value})"
+
+
 def infer_metrics(table: str, columns: list[dict]) -> list[dict]:
     """Semantic-layer metric definitions (WrenAI idea), inferred from column roles."""
     r = column_roles(columns)
@@ -51,7 +64,7 @@ def infer_metrics(table: str, columns: list[dict]) -> list[dict]:
     if "quantity" in r and "price" in r:
         expr = f"{r['quantity']} * {r['price']}"
         if "discount" in r:
-            expr = f"{r['quantity']} * {r['price']} * (1 - {r['discount']})"
+            expr = _after_discount(expr, next(c for c in columns if c["name"] == r["discount"]))
         metrics.append({"name": "revenue", "sql": f"SUM({expr})",
                         "description": "Total revenue / sales / income = quantity times unit price"
                                        + (" after discount" if "discount" in r else "")})

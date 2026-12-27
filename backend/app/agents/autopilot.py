@@ -40,7 +40,7 @@ from app.sql import joined, subset
 from app.sql.generator import rule_based_sql
 import pandas as pd
 
-from app.services import catalog, new_column, pandas_code, preferences
+from app.services import catalog, new_column, pandas_code, prepare, preferences
 from app.sql import phrasing
 
 BUILTIN = "builtin"
@@ -497,6 +497,7 @@ _HOW = {
     "explain_change": "The change is split into the part each group added, and compared with splits by random labels. Only parts larger than chance are named. A common mistake is to blame the biggest group: it moves most just because it is big.",
     "find_relationships": "Two columns can be joined when the values of one appear in the other. A common mistake is joining on a column with repeats on both sides, which multiplies rows and inflates totals.",
     "compare_groups": "The test asks how often a difference this big would appear if the groups were really the same. A common mistake is to read a small p-value as a big difference: look at the effect size too.",
+    "prepare_data": "Every step makes a new copy, so you can go back. A common mistake is removing rows and not saying how many in the report.",
     "clean_dataset": "Cleaning makes a copy, so you can compare before and after. A common mistake is filling missing values and forgetting to say so in the report.",
 }
 
@@ -544,7 +545,7 @@ def _working_copy(run: Run, open_id: int | None) -> int | None:
     """A cleaned copy, or one with a new column, takes the place of the table it was made from for the rest of the chat."""
     here = {d.id for d in catalog.tables(run.db).values()}
     for e in run.events:
-        if e["type"] == "tool_result" and e["ok"] and e["name"] in {"add_column", "clean_dataset"} and open_id is not None and e["result"].get("made_from") == open_id:
+        if e["type"] == "tool_result" and e["ok"] and e["name"] in {"add_column", "clean_dataset", "prepare_data"} and open_id is not None and e["result"].get("made_from") == open_id:
             made = e["result"]["new_dataset"]["id"]
             open_id = made if made in here else open_id
     return open_id
@@ -590,7 +591,7 @@ def _not_applied(call: tuple[str, dict], text: str, name: str, ds: Dataset) -> s
         unknown = set(phrasing.not_understood(text, ds.profile)) - _METHOD
         if lost := [m[1] for m in re.finditer(r"\b(?:for|in|among|from|by|only|of)\s+(?:the\s+)?([a-z]+)", text.lower()) if m[1] in unknown]:
             return "I did not find " + ", ".join(f"\"{w}\"" for w in dict.fromkeys(lost)) + " in this data, so that part was left out."
-    if "where" in args or args.get("dataset") != name or call[0] == "run_sql":
+    if "where" in args or args.get("dataset") != name or call[0] in {"run_sql", "prepare_data", "add_column"}:
         return None
     about = {str(v).removesuffix("_rate") for v in args.values()}
     where, _ = subset.only_rows(text, name, ds.profile, about | {c["name"] for c in catalog.columns(ds) if c["semantic_type"] == "datetime"})
@@ -647,7 +648,7 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     said, text = text.lower(), to_english(text)
     text, spelling = phrasing.fix_spelling(text, set().union(*(phrasing.vocabulary(d.profile) for d in catalog.tables(run.db).values())))
     continued = ""
-    own = bool(_CODE.search(said) or _SQL.search(said) or re.match(r"(?:add|create|make|split|group|bin|bucket|extract|derive)\b.*(?:\bcolumn\b|=|\binto\b|\bfrom\b|\bat\b)|[\w ]+=", said))
+    own = bool(_CODE.search(said) or _SQL.search(said) or re.match(r"(?:add|create|make|split|group|bin|bucket|extract|derive)\b.*(?:\bcolumn\b|=|\binto\b|\bfrom\b|\bat\b)|[\w ]+=", said)) or prepare.certain(said)
     if not own and (before := _last_question(run)):
         asked, ds_before, profile = before
         if merged := followup.merge(asked, text, profile):
@@ -664,7 +665,9 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     name, ds = picked
     column = new_column.parse(said, catalog.columns(ds), pd.read_parquet(ds.file_path) if re.search(r"\binto\b|\bat\b", said) else None) if own else None
     talk = (column if isinstance(column, str) else None) or _code_for(run, said, text, name, ds)
-    if isinstance(column, tuple):
+    changes = prepare.parse(said, name, ds.profile) if column is None and talk is None and not continued else None
+    talk = changes if isinstance(changes, str) else talk
+    if isinstance(column, tuple) or isinstance(changes, dict):
         talk = ""
     talk = talk if talk is not None else everyday.small_talk(said) or everyday.define(said) or everyday.define(q)
     if talk is None and re.search(r"\b(about|describe|overview of|summari[sz]e|summary of|explain|understand|what is in|what's in)\b.*\b(data|dataset|file|table)\b|\b(data|dataset|file) about\b", q) \
@@ -674,7 +677,7 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         talk = f"**{name}**: " + everyday.missing(ds)
     if talk is None and re.search(r"\b(delete|remove)\b.*\b(dataset|file|table)\b", q):
         talk = f"To delete **{name}**, open it on the Datasets page and choose Remove. I do not delete data from a chat in this mode."
-    talk = talk if talk or talk == "" else everyday.model_quality(run.db, q, ds) or everyday.cannot(q, name, ds)
+    talk = talk if talk or talk == "" else everyday.structure(q, name, ds) or everyday.model_quality(run.db, q, ds) or everyday.cannot(q, name, ds)
     if talk:
         yield run._emit({"type": "message", "text": talk, "unsupported": []})
         yield run._status("idle")
@@ -689,6 +692,8 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     call, saving = None, True
     if isinstance(column, tuple):
         call = ("add_column", {"dataset": name, "name": column[0], "expression": column[1]})
+    elif isinstance(changes, dict):
+        call = ("prepare_data", {"dataset": name, **changes})
     elif why := change.parse(text, name, catalog.columns(ds)):
         call = ("explain_change", {"dataset": name, **why})
     elif re.search(r"\bdashboard\b", q):
@@ -753,6 +758,10 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         elif call[0] == "add_column":
             msg = (f"I made a copy, **{r['new_dataset']['table']}**, with the new column **{r['column']}** = {column[2]}. The original is unchanged. This chat uses the copy from now on.\n\nThe first values are {', '.join(r['examples'])}."
                    + (f" {r['empty']:,} rows have no value." if r["empty"] else ""))
+        elif call[0] == "prepare_data":
+            made = r["new_dataset"]
+            msg = (f"I made a copy, **{made['table']}** ({made['rows']:,} rows, {made['columns']} columns). The original is unchanged. This chat uses the copy from now on.\n\n"
+                   + "\n".join(f"- {x}" for x in r["changes"]))
         elif call[0] == "find_relationships":
             msg = "\n".join(f"- `{x['join']}` ({x['kind']}, {x['value_overlap']:.0%} of values match)"
                             for x in r["relationships"]) or "No shared key columns were found between your datasets."

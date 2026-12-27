@@ -187,6 +187,48 @@ def about(name: str, ds: Dataset) -> str:
     return "\n".join(lines)
 
 
+_TYPE_WORDS = {"numeric": "number", "datetime": "date", "boolean": "yes/no", "categorical": "category", "identifier": "ID", "text": "text"}
+
+
+def structure(q: str, name: str, ds: Dataset) -> str | None:
+    """Shape, column names and types, as df.shape and df.info() give them."""
+    if not re.search(r"\bhow many (?:rows and columns|columns(?: and rows)?|features|variables)\b|\b(?:shape|size|dimensions?|schema|structure) of (?:the |my |this )?(?:data|dataset|table|file)\b"
+                     r"|\b(?:data ?types?|dtypes?)\b|\b(?:list|show|what are)(?: me)?(?: all)?(?: the)? (?:columns?|column names|features)\b|\b(?:what|which) columns (?:are|do|does|is)\b(?!.*\b(?:missing|empty|correlat|relat|affect|drive|important))", q):
+        return None
+    cols = catalog.columns(ds)
+    lines = "\n".join(f"| {c['name']} | {_TYPE_WORDS.get(c['semantic_type'], c['semantic_type'])} | {c.get('missing') or 0:,} | {c.get('unique') or 0:,} |" for c in cols[:60])
+    return f"**{name}** has {ds.rows:,} rows and {ds.columns} columns.\n\n| Column | Type | Missing | Different values |\n|---|---|---|---|\n{lines}"
+
+
+_LOW = r"cheapest|smallest|lowest|bottom|least expensive"
+_HIGH = r"most expensive|largest|biggest|highest|costliest|most valuable|top"
+_SORTED = re.compile(r"^(?:show |list )?(?:me )?(?:the )?(?:data |rows |table |dataset )?(?:sort|sorted|order|ordered|arrange|arranged)(?: the| my)?(?: data| rows| table| dataset)? (?:by|on) (?P<col>[\w ]+?)(?:,? (?:in )?(?P<way>asc\w*|desc\w*|high\w* (?:to low\w*|first)|low\w* (?:to high\w*|first)|largest first|smallest first)(?: order)?)?$")
+_BY = re.compile(rf"\b(?P<way>{_HIGH}|{_LOW}) (?P<n>\d+)? ?(?:rows|records|entries|lines) (?:by|on|with|for)(?: the)?(?: highest| lowest)? (?P<col>[\w ]+)$")
+_BIG = re.compile(rf"^(?:show|list|give|find|get|what are|which are|which were)?(?: me)? ?(?:the |our )?(?:(?P<a>\d+) (?P<way>{_HIGH}|{_LOW})|(?P<way2>{_HIGH}|{_LOW}) (?P<b>\d+)) (?:orders|transactions|sales|purchases|bills)$")
+
+
+def rows_wanted(q: str, name: str, ds: Dataset) -> str | None:
+    """"Top 10 rows by quantity", "sort by price descending", "the 5 most expensive orders": rows in order, not a total."""
+    from app.rag.chunking import column_roles, infer_metrics
+    q = q.strip(" ?.!")
+    cols = catalog.columns(ds)
+    if m := _SORTED.match(q) or _BY.search(q):
+        col = next((c["name"] for c in cols if c["name"].lower().replace("_", " ") == m["col"].strip().replace("_", " ")), None)
+        if not col:
+            return None
+        way, sized = m["way"] or "", "n" in m.groupdict()
+        low = bool(re.match(_LOW, way)) if sized else not re.match(r"desc|high|largest", way)
+        n = min(int(m["n"] or 10), 50) if sized else 20
+        return f'SELECT * FROM {name} WHERE "{col}" IS NOT NULL ORDER BY "{col}" {"ASC" if low else "DESC"} LIMIT {n}'
+    if m := _BIG.match(q):
+        worth = next((x["sql"] for x in infer_metrics(name, cols) if x["name"] == "revenue"), "")
+        order = next((c for c in cols if c["name"] == column_roles(cols).get("order")), None)
+        if worth.startswith("SUM(") and order and order.get("unique") == ds.rows:
+            low = re.fullmatch(_LOW, m["way"] or m["way2"])
+            return f"SELECT *, ROUND({worth[4:-1]}, 2) AS order_value FROM {name} ORDER BY order_value {'ASC' if low else 'DESC'} NULLS LAST LIMIT {min(int(m['a'] or m['b']), 50)}"
+    return None
+
+
 def missing(ds: Dataset) -> str:
     gaps = sorted((c for c in catalog.columns(ds) if c["missing_pct"]), key=lambda c: -c["missing_pct"])
     return ("Missing values: " + ", ".join(f"`{c['name']}` {c['missing_pct']}%" for c in gaps)) if gaps else "No missing values."
@@ -282,6 +324,8 @@ def route(q: str, name: str, ds: Dataset) -> tuple[str, dict] | None:
         args = _with({"dataset": name}, q, name, ds)
         numbers = [c for c in numbers if c not in args.get("where", "")]
         return "find_anomalies", {**args, **({"features": numbers} if numbers else {})}
+    if ordered := rows_wanted(q, name, ds):
+        return "run_sql", {"sql": ordered}
     if m := re.search(r"\b(?:first|top|show|sample|preview)\s+(?:me\s+)?(?:the\s+)?(?:first\s+)?(\d+)?\s*(?:rows|records|lines|entries)\b", q):
         return "run_sql", {"sql": f"SELECT * FROM {name} LIMIT {min(int(m[1] or 10), 50)}"}
     if _TREE.search(q) and (goal := task_detection.pick_target(q, ds.profile)):

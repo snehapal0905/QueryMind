@@ -16,7 +16,7 @@ QueryMind plans the analysis, retrieves the relevant schema (RAG), writes SQL an
 trains and compares ML models when needed, and explains the result. **Every number in an answer is
 checked against the query or model output before you see it.**
 
-It runs on your computer, **with no API key**. Use it in four ways, all sharing one set of 38 tools:
+It runs on your computer, **with no API key**. Use it in four ways, all sharing one set of 39 tools:
 
 | | |
 |---|---|
