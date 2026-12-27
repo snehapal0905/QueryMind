@@ -117,27 +117,39 @@ never matched because of upper case.
 
 ## Everyday wording, Hinglish and typos
 
-`eval/make_accuracy_set.py` holds 60 questions with gold SQL, written before the parser was run on them: 30 **dev**
-questions used to find problems and 30 **locked** ones used only for scoring. Both cover English, Hinglish, typos, and
-questions the data cannot answer (a good reply says so). They use the two samples and a small student-marks file.
-Scoring is stricter than above: for "which ...", the right value must be the first one named.
+`eval/make_accuracy_set.py` holds 100 questions with gold SQL, each written before the parser was run on it: 30 **dev** and
+40 **dev2** questions used to find problems, and 30 **locked** ones used only for scoring. They cover English, Hinglish,
+typos, and questions the data cannot answer (a good reply says so), on the two samples and a small student-marks file.
+Scoring is stricter than above: for "which ...", the right value must be the first one named, and a spelling note alone
+does not count as a warning.
 
 | Built-in mode | Right | Wrong, with a warning | Wrong, no warning |
 |---|---|---|---|
-| Dev, before | 11/30 | 2 | 17 |
-| Dev, after | 29/30 | 0 | 1 |
-| **Locked, before** | **12/30** | 5 | 13 |
-| **Locked, after** | **18/30** | 6 | 6 |
+| Dev, now | 29/30 | 1 | 0 |
+| Dev2, before the second round | 23/40 | 9 | 8 |
+| Dev2, now | 39/40 | 1 | 0 |
+| **Locked, before the first round** | **12/30** | 5 | 13 |
+| **Locked, after the first round** | **18/30** | 6 | 6 |
+| **Locked, now** | **19/30** | 8 | 3 |
 
-Quote the locked row. The dev row was tuned against. The same author wrote both sets, so real users will probably score
-lower than 60%, and 30 questions is a small sample. The locked failures were not read; if they ever are, write a new set.
+Quote the locked row. The dev rows were tuned against. The same author wrote all sets, so real users will probably score
+lower than 63%, and 30 questions is a small sample. The locked failures were not read; if they ever are, write a new set.
+The very first locked row was scored before spelling notes stopped counting as warnings. Three dev2 entries were corrected
+after the first run: a wrong label in one gold query, a question whose answer was a three-way tie, and negative numbers in the scorer.
 
-What changed (`app/sql/phrasing.py`): spelling is corrected towards words in the data and reported; everyday words map to
+Warnings have a cost: of the 19 right locked answers, 6 also carry one. The scorer prints this as `cautious`.
+
+First round (`app/sql/phrasing.py`): spelling is corrected towards words in the data and reported; everyday words map to
 the data's own values ("women", "left us"); words nothing accounts for are named in a note; each answer shows how the
 question was read; and a value such as UPI now counts more than a word like "total" when choosing the dataset.
 
+Second round (`app/sql/special.py`): second and third places, the biggest single order, items per order, weekends and days of the
+week, conditions on a customer's total ("ordered more than 10 times"), and "how much more in 2024 than in 2023". A last check
+compares the question with the finished SQL: if it asked for an average, a ranking or "not" and the SQL has none, the answer
+says so. When two datasets fit equally well and neither is open, the answer names the other one.
+
 ```bash
-python eval/run_accuracy.py --set dev      # lists the failures
+python eval/run_accuracy.py --set dev2     # lists the failures; also --set dev
 python eval/run_accuracy.py --set locked   # totals only
 ```
 

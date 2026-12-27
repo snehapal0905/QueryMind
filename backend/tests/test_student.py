@@ -209,3 +209,10 @@ def test_hinglish_is_understood_and_english_is_left_alone():
     assert "region" in to_english("sabse zyada revenue kis region ka hai")
     for q in ("Which region has the highest revenue?", "average fare by class", "How many rows are there?"):
         assert to_english(q) == q
+
+
+def test_buying_words_pick_sales_data_and_never_leave_the_open_dataset_for_spending(client, retail, churn):
+    used = lambda text, ds=None: next(e["args"]["dataset"] for e in ask(client, text, ds) if e["type"] == "tool_call")  # noqa: E731
+    assert used("how many customers bought something in 2024") == "retail_sales"
+    assert used("which customers are spending the most", churn) == "customer_churn"
+    assert used("who are our biggest spending customers") == "retail_sales"

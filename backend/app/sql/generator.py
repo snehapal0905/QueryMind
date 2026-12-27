@@ -17,6 +17,7 @@ from app.rag.chunking import column_roles, infer_metrics
 from app.rag.embeddings import tokenize
 from app.sql.conditions import date_conditions, flag_condition, numeric_conditions, value_conditions
 from app.sql.conditions import stem as _stem
+from app.sql import special
 from app.sql.phrasing import adapt, fix_spelling, not_understood, spelling_note, vocabulary
 
 SQL_SYSTEM = """You are QueryMind's SQL agent. Write ONE read-only DuckDB SQL query.
@@ -180,8 +181,14 @@ def _share_sql(table: str, measure: str, alias: str, group_dims: list[str], valu
 
 
 def rule_based_sql(question: str, table: str, profile: dict) -> dict:
+    out = _rules_sql(question, table, profile)
+    out["notes"] = out["notes"] + special.doubts(adapt(question, profile).lower(), out["sql"], vocabulary(profile))
+    return out
+
+
+def _rules_sql(question: str, table: str, profile: dict) -> dict:
     question, spelling = fix_spelling(question, vocabulary(profile))
-    q = adapt(question, profile).lower()
+    q = asked = adapt(question, profile).lower()
     cols = profile["column_profiles"]
     metrics = {m["name"]: m["sql"] for m in infer_metrics(table, cols)}
     numeric = [c["name"] for c in cols if c["semantic_type"] == "numeric"]
@@ -194,7 +201,18 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     else:
         unsupported = ""
     limit_match = re.search(r"\b(?:top|bottom|best|worst|which)\s+(\d+|" + "|".join(WORD_NUM) + r")\b", q)
+    roles = column_roles(cols)
+    q, place = special.ordinal(q)
+    q, each_customer = special.per_customer(q, roles, metrics, cols, profile["rows"])
     q, num_where, having, notes = numeric_conditions(q, numeric)
+    if gap := special.outside(q, next((c for c in cols if c["name"] in dates[:1]), None)):
+        notes.append(gap)
+    versus = special.two_periods(q, dates) if special.MORE_BY.search(asked) else []
+    by_weekday = bool(dates and special.WEEKDAY.search(q))
+    if by_weekday:
+        q = special.WEEKDAY.sub(" ", q)
+    q, weekend_where = special.weekend(q, dates)
+    num_where += weekend_where
     q, date_where, many_periods, date_notes = date_conditions(q, table, dates)
     notes += date_notes + ([unsupported] if unsupported else [])
     if spelling:
@@ -213,7 +231,9 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     counting = re.search(r"\bhow many\b|\bnumber of\b|\bcount\b", q)
     if not mentioned_num and not counting:
         mentioned_num = _partly_named(q, numeric)
-    quantity = column_roles(cols).get("quantity")
+    quantity = roles.get("quantity")
+    single_order = "order" in roles and "revenue" in metrics and special.SINGLE_ORDER.search(q)
+    per_order = bool(quantity and "order" in roles and special.PER_ORDER.search(q) and re.search(r"\b(average|avg|mean|typical|how many)\b", q))
     names_group = any(_mentions(q, toks, d) for d in dims) or _entity_column(q, cols) is not None \
         or any(re.search(rf"\b{k}\b", q) for k in TIME_GRAINS)
     boolean_cols = [c["name"] for c in cols if c["semantic_type"] == "boolean"
@@ -235,7 +255,14 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
         before = [b for b in flags if _position(q, b) < rate_word.start()]
         flags = sorted(before, key=lambda b: -_position(q, b)) + [b for b in flags if b not in before]
     rate_col = flags[0] if flags else None
-    if re.search(r"(average|avg|mean|typical) (order|transaction|basket) (value|size|amount|worth)|\baov\b", q) and "average_order_value" in metrics:
+    if single_order:
+        low = re.search(r"smallest|lowest|cheapest", single_order[0])
+        measure, alias = ("MIN" if low else "MAX") + metrics["revenue"][3:], "smallest_order" if low else "largest_order"
+        if next(c.get("unique", 0) for c in cols if c["name"] == roles["order"]) < profile["rows"]:
+            notes.append("An order can have several rows here. This is the value of one row, not of a whole order.")
+    elif per_order:
+        measure, alias = f"SUM({quantity}) * 1.0 / COUNT(DISTINCT {roles['order']})", f"avg_{quantity}_per_order"
+    elif re.search(r"(average|avg|mean|typical) (order|transaction|basket) (value|size|amount|worth)|\baov\b", q) and "average_order_value" in metrics:
         measure, alias = metrics["average_order_value"], "avg_order_value"
     elif re.search(r"revenue|sales|money|income|earn|turnover|\bspend|\bhow much\b.*\b(sell|sold|make|made)\b", q) and "revenue" in metrics:
         measure, alias = metrics["revenue"], "revenue"
@@ -279,7 +306,11 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     measure = f"ROUND({measure}, {4 if small else 2})" if alias != "row_count" else measure
 
     # ---- grouping: time grain or categorical dimension
-    grain = next((g for k, g in TIME_GRAINS.items() if re.search(rf"\b{k}\b", q)), None)
+    timeless = q
+    for v in (str(v["value"]).lower() for c in cols for v in c.get("top_values") or []):
+        if " " in v:  # the contract "Two year" does not ask for years
+            timeless = timeless.replace(v, " ")
+    grain = next((g for k, g in TIME_GRAINS.items() if re.search(rf"\b{k}\b", timeless)), None)
     # The flag whose rate is measured is not also a dimension; any other mentioned flag is
     # ("Average tenure by churn" groups by churn).
     rate_measured = rate_col is not None and alias == f"{rate_col}_rate"
@@ -287,9 +318,11 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
                         key=lambda d: _position(q, d))
     if grain and not dates and not any({grain, f"{grain}ly", f"{grain}s"} & set(c["name"].lower().split("_")) for c in cols):
         notes.append(f"This data has no date column, so nothing could be split by {grain}.")
-    if many_periods and not grain:
+    if by_weekday or versus or single_order or per_order and not re.search(r"\b(?:by|each|every)\b", q):
+        grain = None if not re.search(r"\bby\b", q) else grain
+    if many_periods and not grain and not versus:
         grain = "year"  # "compare 2023 and 2024"
-    if not group_dims and not (grain and dates):
+    if not group_dims and not (grain and dates) and not (by_weekday or versus or single_order or per_order or each_customer):
         entity = _entity_column(q, cols)
         if entity and entity[0] != rate_col:
             group_dims = [entity[0]]
@@ -302,6 +335,9 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
         select.append(f"date_trunc('{grain}', {dates[0]}) AS {grain}")
         group_by.append("1")
         order = f"{alias} DESC" if ranking else f"{grain} ASC"
+    if by_weekday:
+        select.append(f"dayname({dates[0]}) AS weekday")
+        group_by.append("1")
     for d in group_dims[:2]:
         select.append(d)
         group_by.append(d)
@@ -316,6 +352,26 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
             group_dims = [pair.split(" ")[0]]
             select.insert(0, group_dims[0])
             group_by.append(group_dims[0])
+        if pair and special.MORE_BY.search(asked) and len(sides := special.two_values(q, pair)) == 2:
+            versus = sides
+            value_where.remove(pair)
+    if versus and not alias.endswith("_rate") and raw_measure.count("(") and re.match(r"(SUM|AVG|COUNT|MIN|MAX)\(", raw_measure):
+        a, b = (f"{raw_measure} FILTER (WHERE {cond})" for _, cond in versus)
+        where = value_where + flag_where + num_where + ([] if "DATE" in versus[0][1] else date_where)
+        return {"sql": f"SELECT ROUND({a}, 2) AS {alias}_{versus[0][0]}, ROUND({b}, 2) AS {alias}_{versus[1][0]}, "
+                       f"ROUND({a} - {b}, 2) AS difference\nFROM {table}" + (f"\nWHERE {' AND '.join(where)}" if where else ""),
+                "explanation": f"Computes {alias.replace('_', ' ')} for both, and the first minus the second.", "generator": "rule-based", "notes": notes}
+    if each_customer:
+        where = value_where + flag_where + num_where + date_where
+        inner = f"SELECT {roles['customer']}\nFROM {table}" + (f"\nWHERE {' AND '.join(where)}" if where else "") \
+            + f"\nGROUP BY {roles['customer']}\nHAVING {each_customer}"
+        if counting:
+            sql = f"SELECT COUNT(*) AS customers FROM (\n{inner}\n) AS matching"
+        else:
+            sql = inner.replace(f"SELECT {roles['customer']}\n", f"SELECT {roles['customer']}, ROUND({each_customer.rsplit(' ', 2)[0]}, 2) AS total\n", 1) \
+                + "\nORDER BY total DESC\nLIMIT 50"
+        return {"sql": sql, "explanation": f"{'Counts' if counting else 'Lists'} customers where {each_customer}"
+                                           + (f" and {' and '.join(where)}" if where else "") + ".", "generator": "rule-based", "notes": notes}
     share_of = flag_where + num_where
     if asks_share and share_of and not value_where and not group_by and alias in {"row_count", "customers", "orders"}:
         # "What percentage of customers never opened a ticket": the condition is what is measured
@@ -336,6 +392,9 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     if SHARE.search(q) and not rate_measured and not grain and (alias == "row_count" or re.match(r"(SUM|COUNT)\(", raw_measure)):
         shared = _share_sql(table, measure, alias, group_dims, value_where, flag_where + num_where + date_where, dims)
         if shared:
+            split = next((c for c in cols if re.search(rf"GROUP BY {re.escape(c['name'])}\b", shared)), {})
+            if split.get("missing"):
+                notes.append(f"{split['missing']:,} rows with no {split['name'].replace('_', ' ')} are left out of the total.")
             return {"sql": shared, "explanation": f"Computes the share of total {alias.replace('_', ' ')}.",
                     "generator": "rule-based", "notes": notes}
 
@@ -346,12 +405,15 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
         sql += f"\nGROUP BY {', '.join(group_by)}"
         if having:
             sql += "\nHAVING " + " AND ".join(h.format(measure=measure) for h in having)
+        if place:
+            sql += f"\nQUALIFY DENSE_RANK() OVER (ORDER BY {measure} {order.rsplit(' ', 1)[1]}) = {place}"
         sql += f"\nORDER BY {order}"
     elif having:
         notes.append("The condition on the total was not applied because the question does not name a group.")
     sql += f"\nLIMIT {limit}"
     expl = f"Computes {alias.replace('_', ' ')}" + (f" by {', '.join(group_dims)}" if group_dims else "") \
-        + (f" per {grain}" if grain and dates else "") + (f" where {' and '.join(where)}" if where else "") + "."
+        + (f" per {grain}" if grain and dates else "") + (f" where {' and '.join(where)}" if where else "") \
+        + (f", and keeps only place {place} (equal values share a place)" if place and group_by else "") + "."
     return {"sql": sql, "explanation": expl, "generator": "rule-based", "notes": notes}
 
 

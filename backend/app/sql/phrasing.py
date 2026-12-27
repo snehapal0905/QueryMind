@@ -34,7 +34,7 @@ bigger smaller higher lower larger greater equal least max min avg sum aov break
 answer calculate compute display present long longer longest short shorter shortest spend spends worth figure figures performance performed perform
 performs generally usually normally common popular frequent frequently whole combined altogether summary period dates date ago past previous
 change changed never zero nothing exceed exceeds exceeding least atleast
-no than having exact exactly tenure stay stayed staying charged charge charges cost costs costing
+fewest better worse scored score than having exact exactly tenure stay stayed staying charged charge charges cost costs costing
 q1 q2 q3 q4 jan feb mar apr may jun jul aug sep sept oct nov dec don doesn didn isn aren wasn haven hasn won re ve ll
 """.split())
 _ENDINGS = ("s", "es", "ed", "d", "ing", "ly", "er", "r", "al")
@@ -124,7 +124,15 @@ def adapt(text: str, profile: dict) -> str:
     """Rewrite everyday words as this dataset's own words. Text without such words comes back unchanged."""
     cols = profile["column_profiles"]
     values, names = _value_words(profile), _column_words(profile)
-    out = text
+    out = text.replace("\u2019", "'")
+    for c in cols:  # "don't have internet" -> the value "No internet"
+        for v in c.get("top_values") or []:
+            if m := re.fullmatch(r"no (\w+(?: \w+)?)", str(v["value"]), re.I):
+                out = re.sub(rf"\b(?:(?:do|does|did)(?:n'?t| not) (?:have|use|take)|without|(?:have|has|with) no)\s+(?:any |an |a |the )?{re.escape(m[1])}(?: service| connection)?\b",
+                             str(v["value"]), out, flags=re.I)
+    out = re.sub(r"\b(?:came|stood|ranked|finished|is|was) (second|third|fourth|fifth|2nd|3rd|4th|5th)\b(?! \w*est\b)", r"has the \1 highest", out, flags=re.I)
+    out = re.sub(r"\bwho (?:came|stood|ranked|finished) (?:first|1st|on top)\b|\bwho topped\b", "who has the highest", out, flags=re.I)
+    out = re.sub(r"\bclass average\b", "average", out, flags=re.I)
     for value, words in _VALUE_WORDS.items():
         if value in values:
             out = re.sub(rf"\b(?:{words})\b", value, out, flags=re.I)
@@ -132,6 +140,12 @@ def adapt(text: str, profile: dict) -> str:
         out = re.sub(r"\b(?:are|is|were|have)?\s*still (?:with us|here|active|subscribed|customers)\b", " have not churned", out, flags=re.I)
         if not re.search(r"\bchurn", out, re.I):
             out = re.sub(r"\b(?:have |has )?(?:left|gone)\b(?: us\b)?", "churned", out, flags=re.I)
+        if not re.search(r"\bchurn|\bleav", out, re.I):
+            out = re.sub(r"\b(who|that|which)\s+(?:have\s+|has\s+|had\s+)?(?:stay(?:ed|s)?|remain(?:ed|s)?)\b", r"\1 have not churned", out, flags=re.I)
+    tenure = [c["name"] for c in cols if c["semantic_type"] == "numeric" and "tenure" in c["name"].lower()]
+    if len(tenure) == 1:
+        out = re.sub(r"\bhow long (?:do|does|did|have|has)\b(.*?)\b(?:stay(?:ed)?|remain(?:ed)?|been)\b(?: with us| customers?)?",
+                     lambda m: f"average {tenure[0].replace('_', ' ')} of{m[1]}", out, flags=re.I)
     monthly = next((c["name"] for c in cols if c["semantic_type"] == "numeric" and "monthly" in c["name"].lower()
                     and _MONEY.search(c["name"])), None)
     if monthly:
@@ -144,5 +158,7 @@ def adapt(text: str, profile: dict) -> str:
 
 def not_understood(question: str, profile: dict) -> list[str]:
     known = vocabulary(profile) | PARSER_WORDS | _ORDINARY
+    if any(_CHURN.match(c["name"]) for c in profile["column_profiles"]):
+        known |= {"leave", "leaving", "left", "quit", "cancel", "cancelled"}
     words = re.findall(r"(?<![\w'])[a-z]{3,}(?![\w'])", question.lower().replace("_", " "))
     return list(dict.fromkeys(w for w in words if not _known(w, known)))

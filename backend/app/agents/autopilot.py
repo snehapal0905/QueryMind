@@ -396,7 +396,17 @@ def forget(session_id: int) -> None:
 # ------------------------------------------------------------------ no model at all
 
 def _pick_dataset(db: Session, text: str, open_id: int | None = None):
-    """The dataset whose name, columns and values share most words with the question. The one open in the app wins
+    ranked = _rank_datasets(db, text, open_id)
+    return ranked[0][1] if ranked else None
+
+
+# What people do in sales data. "Customers who bought" is then not about a table that merely has customers in its name.
+_BUYING = re.compile(r"\b(?:bought|buy|buying|purchased?|ordered|orders?|sold|sell|selling|shopped)\b")
+_SPENDING = re.compile(r"\b(?:spent|spend|spending|spenders?)\b")
+
+
+def _rank_datasets(db: Session, text: str, open_id: int | None = None) -> list[tuple[float, tuple]]:
+    """Datasets, best match first. The best is the one whose name, columns and values share most words with the question. The one open in the app wins
     unless another fits clearly better; newest on a tie."""
     from app.rag.embeddings import tokenize
     # Words that say nothing about the dataset. "Average order value" is a metric of its own.
@@ -404,7 +414,7 @@ def _pick_dataset(db: Session, text: str, open_id: int | None = None):
     # "Summarize the data" does not name an upload called data.csv; "summarize data.csv" does.
     generic |= {w for w in ("data", "dataset", "file", "table", "sheet") if not re.search(rf"\b{w}\.(?:csv|xlsx?|json|parquet)\b", text.lower())}
     years = set(re.findall(r"\b(?:19|20)\d\d\b", text))
-    best, score = None, -1
+    ranked = []
     for name, ds in catalog.tables(db).items():
         cols = catalog.columns(ds)
         adapted = phrasing.adapt(text, ds.profile)
@@ -425,9 +435,21 @@ def _pick_dataset(db: Session, text: str, open_id: int | None = None):
         near = sum(any(v.startswith(w) or len(v) >= 4 and w.startswith(v) for v in vocab) for w in words - vocab if len(w) >= 5)  # "weigh" for weight
         total = len(words & vocab) + 2 * len(words & values) + near + named + 2 * len(years & covered) + 2 * timed + 2 * (ds.id == open_id)
         total += 0.5 * named / (3 * max(1, len(set(tokenize(name)))))  # "retail sales" means retail_sales, not retail_sales_clean
-        if total > score:
-            best, score = (name, ds), total
-    return best
+        buying = _BUYING.search(adapted.lower()) or open_id is None and _SPENDING.search(adapted.lower())  # "spend" also fits a monthly bill
+        total += 4 * bool(buying and {"revenue", "order_count"} & {x["name"] for x in tools.data.infer_metrics(name, cols)}
+                          and "order" in vocab)
+        ranked.append((total, (name, ds)))
+    return sorted(ranked, key=lambda r: -r[0])
+
+
+def _other_reading(ranked: list, open_id: int | None) -> str:
+    """Two datasets fit about equally and none of them is the open one: name the other, do not guess in silence."""
+    if len(ranked) < 2 or ranked[0][1][1].id == open_id or ranked[1][0] < 1 or ranked[0][0] - ranked[1][0] >= 0.5:
+        return ""
+    (name, ds), (other, ds2) = ranked[0][1], ranked[1][1]
+    if {c["name"] for c in catalog.columns(ds)} == {c["name"] for c in catalog.columns(ds2)}:
+        return ""  # a cleaned copy
+    return f"I used **{name}**, but **{other}** fits this question about as well. If you meant that one, open it or name it in the question."
 
 
 _HOW = {
@@ -475,7 +497,8 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     yield run._status("running")
     said, text = text.lower(), to_english(text)
     text, spelling = phrasing.fix_spelling(text, set().union(*(phrasing.vocabulary(d.profile) for d in catalog.tables(run.db).values())))
-    picked, q = _pick_dataset(run.db, text, open_id), text.lower()
+    ranked, q = _rank_datasets(run.db, text, open_id), text.lower()
+    picked = ranked[0][1] if ranked else None
     if picked is None:
         yield run._emit({"type": "message", "text": "Load a dataset first (Datasets page), then ask again.", "unsupported": []})
         yield run._status("idle")
@@ -587,7 +610,7 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
             msg += f"\n\n*From {name}.*"
         if final and final.get("explanation"):
             msg += f"\n\n*How I read it: {final['explanation']}*"
-        notes = ([phrasing.spelling_note(spelling)] if spelling else []) + (ins.get("notes") or [])
+        notes = [n for n in (_other_reading(ranked, open_id), phrasing.spelling_note(spelling) if spelling else "") if n] + (ins.get("notes") or [])
         msg += "".join(f"\n\n> {n}" for n in notes)
         if prefs.teach and final:
             msg += f"\n\n**How it works:** {_explain_sql(final['sql'])}"

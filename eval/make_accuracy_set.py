@@ -1,8 +1,8 @@
 """Everyday English and Hinglish questions with gold SQL, written before the parser was run on them.
 
-    python eval/make_accuracy_set.py     # writes accuracy_dev.json, accuracy_locked.json, data/student_marks.csv
+    python eval/make_accuracy_set.py     # writes accuracy_dev.json, accuracy_dev2.json, accuracy_locked.json, data/student_marks.csv
 
-dev    : may be used to find and fix problems.
+dev, dev2 : may be used to find and fix problems.
 locked : only for scoring. Do not read its failures and then fix them; write a new set instead.
 
 Each entry is (id, language, question, gold SQL). A gold row's first value is the answer; the rest must appear too.
@@ -58,6 +58,51 @@ DEV = [
     ("d29", "none", "what is our profit margin by region", None),
     ("d30", "none", "which salesperson performed best", None),
 ]
+
+# Second tuning set, written after the first round of fixes and before the parser was run on it.
+DEV2 = [
+    ("e01", "en", "which region has the second highest sales", f"SELECT region FROM {R} GROUP BY 1 ORDER BY SUM({REV}) DESC LIMIT 1 OFFSET 1"),
+    ("e02", "en", "how many different customers bought something in 2024", one("COUNT(DISTINCT customer_id)", R, "year(order_date)=2024")),
+    ("e03", "en", "what was our best month", top("strftime(order_date,'%Y-%m')", R, f"SUM({REV})")),
+    ("e04", "en", "how much more did we sell in 2024 than in 2023", f"SELECT ROUND(SUM(CASE WHEN year(order_date)=2024 THEN {REV} ELSE -({REV}) END), 0) FROM {R} WHERE year(order_date) IN (2023, 2024)"),
+    ("e05", "en", "what's the biggest single order we ever got", one(f"MAX({REV})", R, digits=2)),
+    ("e06", "en", "how many orders had no discount", one("COUNT(*)", R, "discount=0")),
+    ("e07", "en", "average number of items per order", one("AVG(quantity)", R, digits=2)),
+    ("e08", "en", "which payment method is least popular", top("payment_method", R, "COUNT(*)", "payment_method IS NOT NULL", asc=True)),
+    ("e09", "en", "sales in the north for electronics only", one(f"SUM({REV})", R, "region='North' AND product_category='Electronics'")),
+    ("e10", "en", "how many orders did we get on weekends", one("COUNT(*)", R, "dayofweek(order_date) IN (0,6)")),
+    ("e11", "en", "how many customers ordered more than 10 times", f"SELECT COUNT(*) FROM (SELECT customer_id FROM {R} GROUP BY 1 HAVING COUNT(*)>10)"),
+    ("e12", "en", "what percent of orders are paid by cash", one("100.0*COUNT(*) FILTER (WHERE payment_method='Cash')/COUNT(*)", R, digits=1)),
+    ("e13", "en", "how long do customers usually stay with us", one("AVG(tenure_months)", C, digits=1)),
+    ("e14", "en", "how many senior citizens left", one("COUNT(*)", C, "senior_citizen=1 AND churn='Yes'")),
+    ("e15", "en", "how many customers don't have internet", one("COUNT(*)", C, "internet_service='No internet'")),
+    ("e16", "en", "which contract has the fewest customers", top("contract", C, "COUNT(*)", asc=True)),
+    ("e17", "en", "average monthly charges of people who stayed", one("AVG(monthly_charges)", C, "churn='No'", 2)),
+    ("e18", "en", "do people who leave pay more than people who stay", "SELECT CASE WHEN churn='Yes' THEN 'Yes' ELSE 'No' END FROM customer_churn GROUP BY 1 ORDER BY AVG(monthly_charges) DESC LIMIT 1"),
+    ("e19", "en", "how many students scored above 90 in maths", one("COUNT(*)", S, '"Maths Marks">90')),
+    ("e20", "en", "who has the second lowest attendance", 'SELECT "Student Name" FROM student_marks ORDER BY "Attendance %" ASC LIMIT 1 OFFSET 1'),
+    ("e21", "en", "which section has the best attendance", top("Section", S, 'AVG("Attendance %")')),
+    ("e22", "en", "how many students passed with less than 75 attendance", one("COUNT(*)", S, "Result='Pass' AND \"Attendance %\"<75")),
+    ("e23", "en", "class average in english", one('AVG("English Marks")', S, digits=2)),
+    ("e24", "en", "are girls doing better than boys in science", top("Gender", S, 'AVG("Science Marks")')),
+    ("e25", "hi", "sabse mehnga order kitne ka tha", one(f"MAX({REV})", R, digits=2)),
+    ("e26", "hi", "west aur east me se kaha zyada bikri hui", top("region", R, f"SUM({REV})", "region IN ('West','East')")),
+    ("e27", "hi", "2024 me kitne orders aaye", one("COUNT(*)", R, "year(order_date)=2024")),
+    ("e28", "hi", "cash se kitna paisa aaya", one(f"SUM({REV})", R, "payment_method='Cash'")),
+    ("e29", "hi", "sabse kam attendance kiski hai", 'SELECT "Student Name" FROM student_marks ORDER BY "Attendance %" ASC LIMIT 1'),
+    ("e30", "hi", "kitni ladkiya pass hui", one("COUNT(*)", S, "Gender='Female' AND Result='Pass'")),
+    ("e31", "hi", "jo customer chale gaye unka average tenure kya tha", one("AVG(tenure_months)", C, "churn='Yes'", 1)),
+    ("e32", "hi", "section C ke kitne bachche hai", one("COUNT(*)", S, "Section='C'")),
+    ("e33", "typo", "how many custmers have a two yaer contract", one("COUNT(*)", C, "contract='Two year'")),
+    ("e34", "typo", "totl sales of eletronics in 2023", one(f"SUM({REV})", R, "product_category='Electronics' AND year(order_date)=2023")),
+    ("e35", "typo", "avrage scince marks of boys", one('AVG("Science Marks")', S, "Gender='Male'", 2)),
+    ("e36", "none", "which city has the most sales", None),
+    ("e37", "none", "how many orders were delivered late", None),
+    ("e38", "none", "what is the average age of our customers", None),
+    ("e39", "none", "which teacher has the best results", None),
+    ("e40", "none", "sales in december 2026", None),
+]
+
 
 LOCKED = [
     ("k01", "en", "how much money did we make in 2024", one(f"SUM({REV})", R, "year(order_date)=2024")),
@@ -116,6 +161,6 @@ if __name__ == "__main__":
     (HERE / "data").mkdir(exist_ok=True)
     with open(HERE / "data" / "student_marks.csv", "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows([header, *rows])
-    for name, items in (("dev", DEV), ("locked", LOCKED)):
+    for name, items in (("dev", DEV), ("dev2", DEV2), ("locked", LOCKED)):
         out = [{"id": i, "kind": k, "question": q, "gold": g} for i, k, q, g in items]
         (HERE / f"accuracy_{name}.json").write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

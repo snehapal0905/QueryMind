@@ -65,3 +65,52 @@ def test_comparing_two_values_shows_both():
     ("kitne customer chhod ke chale gaye", "left"), ("kitne bachche fail hue", "students"), ("science me sabse zyada number kiske aaye", "who has")])
 def test_hinglish(said, wanted):
     assert wanted in to_english(said)
+
+
+SALES = profile_dataframe(pd.DataFrame({
+    "order_id": range(12), "order_date": pd.date_range("2023-10-01", periods=12, freq="MS"), "customer_id": [1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 5, 6],
+    "region": ["North", "West", "East"] * 4, "quantity": [1, 2, 3, 4] * 3, "unit_price": [5.5, 6.1, 7.2, 8.3, 9.4, 1.5, 2.6, 3.7, 4.4, 5.1, 6.6, 7.7]}))
+TELECOM = profile_dataframe(pd.DataFrame({
+    "customer_id": range(9), "tenure_months": range(3, 12), "monthly_charges": [20.5, 30.1, 40.2] * 3,
+    "internet_service": ["Fiber", "DSL", "No internet"] * 3, "contract": ["Two year", "One year", "Monthly"] * 3, "churn": ["Yes", "No", "No"] * 3}))
+
+
+@pytest.mark.parametrize("question, profile, part", [
+    ("which region has the second highest sales", SALES, "= 2"),
+    ("what is the biggest single order", SALES, "MAX(quantity * unit_price)"),
+    ("average number of items per order", SALES, "SUM(quantity) * 1.0 / COUNT(DISTINCT order_id)"),
+    ("how many orders on weekends", SALES, "dayofweek(order_date) IN (0, 6)"),
+    ("which day of the week has the most sales", SALES, "dayname(order_date)"),
+    ("how many customers ordered more than 2 times", SALES, "HAVING COUNT(DISTINCT order_id) > 2"),
+    ("how many customers spent more than 50", SALES, "HAVING SUM(quantity * unit_price) > 50"),
+    ("how much more did we sell in 2024 than in 2023", SALES, "AS difference"),
+    ("how many customers don't have internet", TELECOM, "'No internet'"),
+    ("average monthly charges of people who stayed", TELECOM, "<> 'yes'"),
+    ("how long do customers usually stay with us", TELECOM, "AVG(tenure_months)"),
+])
+def test_shapes_that_used_to_be_answered_wrongly(question, profile, part):
+    out = sql(question, profile)
+    assert part in out["sql"] and not out["notes"], out
+    import duckdb
+    con = duckdb.connect()
+    con.register("t", _frame(profile))
+    con.execute(out["sql"])  # it runs
+
+
+def _frame(profile):
+    kinds = {"numeric": 1.5, "identifier": 1, "datetime": pd.Timestamp("2024-01-06")}
+    return pd.DataFrame({c["name"]: [kinds.get(c["semantic_type"], "x")] for c in profile["column_profiles"]})
+
+
+@pytest.mark.parametrize("question, profile, warning", [
+    ("how many customers are not on a paper bill", TELECOM, "does not exclude anything"),
+    ("how many new customers did we get", SALES, "which ones are \"new\""),
+    ("sales in december 2026", SALES, "it has nothing for december 2026"),
+    ("how many orders 2 weeks ago", SALES, "was not applied"),
+])
+def test_what_the_sql_does_not_do_is_said(question, profile, warning):
+    assert any(warning in n for n in sql(question, profile)["notes"])
+
+
+def test_a_number_condition_is_not_a_missing_difference():
+    assert not sql("how many customers have tenure less than 5 months", TELECOM)["notes"]

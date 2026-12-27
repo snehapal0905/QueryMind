@@ -1,0 +1,106 @@
+"""Question shapes that need more than one measure, one filter and one grouping, and a last check of the finished SQL.
+
+`doubts` compares what was asked with what the SQL does. A question that says "average", "biggest" or "not"
+and gets SQL without any of that is answered with a note, never silently.
+"""
+from __future__ import annotations
+
+import re
+
+from app.sql.conditions import _COMPARE, _OPS, _PERIOD, _period_bounds, blank
+
+_SUPERLATIVE = r"highest|lowest|best|worst|most|least|biggest|largest|smallest|cheapest|fewest|longest|shortest"
+_PLACES = {"second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
+_ORDINAL = re.compile(rf"\b({'|'.join(_PLACES)})[\s-]+(?=(?:{_SUPERLATIVE})\b)")
+_BOUGHT = re.compile(r"\b(ordered|bought|purchased|shopped|placed|made|spent|spend|with|having|have|has)\b(?:\s+\w+){0,2}?\s*$")
+SINGLE_ORDER = re.compile(r"\b(biggest|largest|highest|most expensive|costliest|smallest|lowest|cheapest)\s+(?:single\s+|individual\s+|ever\s+)?"
+                          r"(?:order|transaction|purchase|sale|bill)\b(?!\s*(?:value|size)?\s*(?:by|per)\b)")
+PER_ORDER = re.compile(r"\b(?:items?|units?|products?|quantity|things)\s+(?:per|in (?:an|each|every|one)|for each)\s+(?:order|transaction|purchase|bill)\b")
+MORE_BY = re.compile(r"\bhow (?:much|many)\b.{0,40}?\b(more|less|fewer|higher|lower|bigger|smaller)\b.*\bthan\b(?!\s*[$€£₹]?\s*\d)")
+WEEKDAY = re.compile(r"\bdays? of (?:the )?week\b|\b(?:which|by|per|each) weekday\b")
+
+
+def ordinal(q: str) -> tuple[str, int]:
+    """"second highest" -> place 2, with the word blanked."""
+    m = _ORDINAL.search(q)
+    return (blank(q, *m.span(1)), _PLACES[m[1]]) if m else (q, 0)
+
+
+def per_customer(q: str, roles: dict, metrics: dict, cols: list[dict], rows: int) -> tuple[str, str]:
+    """"Customers who ordered more than 10 times" is a condition on each customer's total, not on a row.
+    -> (question left to parse, HAVING condition or "")."""
+    customer = next((c for c in cols if c["name"] == roles.get("customer")), None)
+    if not customer or customer.get("unique", rows) >= rows or not re.search(r"\b(customers?|buyers?|clients?|people|who)\b", q):
+        return q, ""
+    for m in _COMPARE.finditer(q):
+        verb = _BOUGHT.search(q[:m.start()])
+        if not verb or m.group(3):
+            continue
+        unit = re.match(r"\s*(times|orders?|purchases?|transactions?|items?|units?)\b", q[m.end():])
+        if verb[1] in {"spent", "spend"} and not unit:
+            total = metrics.get("revenue")
+        elif unit and unit[1].startswith(("item", "unit")):
+            total = metrics.get("units_sold")
+        elif unit:
+            total = metrics.get("order_count") or "COUNT(*)"
+        else:
+            total = None
+        if total:
+            op = next(o for p, o in _OPS if re.fullmatch(p, m.group(1)))
+            return blank(q, verb.start(), m.end() + (unit.end() if unit else 0)), f"{total} {op} {m.group(2).replace(',', '')}"
+    return q, ""
+
+
+def weekend(q: str, dates: list[str]) -> tuple[str, list[str]]:
+    if not dates or not (m := re.search(r"\b(?:on )?(?:the )?(weekends?|weekdays)\b", q)):
+        return q, []
+    return blank(q, *m.span()), [f"dayofweek({dates[0]}) {'IN' if m[1].startswith('weekend') else 'NOT IN'} (0, 6)"]
+
+
+def two_periods(q: str, dates: list[str]) -> list[tuple[str, str]]:
+    """The two periods of "more in 2024 than in 2023", in the order they were said, as (name, condition)."""
+    out = []
+    for m in _PERIOD.finditer(q) if dates else ():
+        if not m[1]:
+            a, b = _period_bounds(m[2], int(m[3]))
+            out.append((f"{m[2][:3] + '_' if m[2] else 'in_'}{m[3]}", f"{dates[0]} >= DATE '{a}' AND {dates[0]} < DATE '{b}'"))
+    return out if len(out) == 2 else []
+
+
+def two_values(q: str, pair: str | None) -> list[tuple[str, str]]:
+    if not pair:
+        return []
+    col, values = pair.split(" IN (", 1)
+    found = sorted((q.find(v.lower()), v) for v in re.findall(r"'((?:[^']|'')*)'", values))
+    return [(re.sub(r"\W+", "_", v).strip("_"), f"{col} = '{v}'") for _, v in found] if len(found) == 2 else []
+
+
+def outside(q: str, date_col: dict | None) -> str:
+    """A period the data does not cover gives an empty or partial answer. Say why."""
+    if not date_col or not date_col.get("min"):
+        return ""
+    first, last = str(date_col["min"])[:10], str(date_col["max"])[:10]
+    missing = [m[0].strip() for m in _PERIOD.finditer(q) if not m[1]
+               and (str(_period_bounds(m[2], int(m[3]))[0]) > last or str(_period_bounds(m[2], int(m[3]))[1]) <= first)]
+    return f"This data covers {first} to {last}, so it has nothing for {' or '.join(missing)}." if missing else ""
+
+
+def doubts(q: str, sql: str, vocab: set[str]) -> list[str]:
+    """What the question asked for and the finished SQL does not do."""
+    done = re.sub(r"IS NOT NULL", "", sql)
+    out = []
+    if re.search(r"\b(not|never|without|except|excluding|no)\b|n't\b|\b(?:dont|doesnt|didnt|havent|hasnt|isnt|arent)\b", q) \
+            and not re.search(r"<>|\bNOT\b|= 0\b|= 'no\b|< ", done, re.I):
+        out.append("Your question excludes something (\"not\", \"no\" or \"without\"), but I could not turn that into a filter. This answer does not exclude anything.")
+    if re.search(r"\b(average|avg|mean)\b", q) and not re.search(r"AVG\(|/ COUNT", sql):
+        out.append("You asked for an average, but this is not one.")
+    if re.search(rf"(?<!at )\b(?:{_SUPERLATIVE})\b", q) and not re.search(r"GROUP BY|MAX\(|MIN\(", sql):
+        out.append("I could not work out what to rank, so this is one overall figure, not the highest or lowest.")
+    if MORE_BY.search(q) and "difference" not in sql:
+        out.append("I could not work out the difference you asked for.")
+    for m in re.finditer(r"\b(new|repeat|returning|loyal|first[- ]time) (?:customers?|buyers?|clients?|users?|orders?)\b", q):
+        if m[1] not in vocab:
+            out.append(f"This data does not say which ones are \"{m[1]}\", so the answer covers all of them.")
+    if (m := re.search(r"\b(\w+ (?:days?|weeks?|months?|years?) ago|today|yesterday|tomorrow)\b", q)) and "INTERVAL" not in sql:
+        out.append(f"\"{m[1]}\" was not applied.")
+    return out

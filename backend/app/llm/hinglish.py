@@ -11,9 +11,14 @@ import re
 _CLEAR = re.compile(r"\b(kya|kitn[aei]|kitney|sabse|dikhao|dikha|batao|bata|bana[od]?|banao|banado|karo|kardo|kyu|kyun|kyon|hai|hain|"
                     r"zyada|jyada|jyaada|zyaada|hisaab|hisab|mein|mujhe|mera|mere|meri|kaun|kaunsa|kaunse|konsa|konse|kaunsi|konsi|kis|kiska|kiski|kiske|kisne|"
                     r"har|ausat|mahin[ae]|saal|pichl[ae]|agl[ae]|gir[ai]?|gaya|gayi|gaye|badha|badhi|badh|chahiye|nikalo|karke|kaise|wala|wale|saaf|"
-                    r"theek|thik|bikri|kamai|grahak|tulna|galti|dikkat|raha|rahe|rahi|unka|jinka|baare|karna|jinke|jinki|wise)\b", re.I)
+                    r"theek|thik|bikri|kamai|grahak|tulna|galti|dikkat|raha|rahe|rahi|unka|jinka|baare|karna|jinke|jinki|wise|kaha|kahan|pais[ae]|ladki|ladkiya|ladkiyan|ladke)\b", re.I)
 
 _STEPS: list[tuple[str, str]] = [
+    # "west aur east me se kaha zyada": a choice between two
+    (r"\b([\w-]+)\s+(?:aur|ya)\s+([\w-]+)\s+(?:mein|me|mai)\s+(?:se\s+)?(?:kaha+n?|kis\s*(?:me|mein|ka|ki|ke)?|kaun\s*s?[aei]?|kons[aei])\b", r"\1 or \2"),
+    (r"\bkitn[ei]\s+k[aei]\s+(?:hai|tha|thi|the|h)\b", " "),
+    (r"\bpais[aeo]n?\b", "money"),
+    (r"\bladki(?:y+a+n?|yon?|on)?\b", "girls"), (r"\bladk(?:e|a|on?)\b", "boys"),
     (r"\bsabse\s+(?:zyada|jyada|jyaada|zyaada|bad[aei]|unch[ae]|mehng[ae]|accha|achha)\b", "highest"),
     (r"\bsabse\s+(?:kam|chhot[aei]|chot[aei]|sast[aei]|kharab|bekar)\b", "lowest"),
     (r"\b(\d[\d,.]*)\s+se\s+(?:zyada|jyada|jyaada|zyaada|upar|bad[aei])\b", r"greater than \1"),
@@ -46,7 +51,7 @@ _STEPS: list[tuple[str, str]] = [
 _FILLER = re.compile(r"\b(?:ka|ki|ke|ko|kaa|hai|hain|tha|thi|the|h|mein|me|mai|se|ne|to|toh|bhi|hi|mera|mere|meri|mujhe|humara|hamara|hamare|apna|"
                      r"kya|kar|karo|kardo|karke|karna|chahiye|zara|jara|please|plz|bhai|yaar|yr|ekdum|ekdam|ho|hua|hui|hue|gaya|gayi|gaye|raha|rahe|rahi|"
                      r"liye|wala|wale|wali|aa|aaya|aayi|aata|aati|hota|hoti|hote|hoga|hogi|honge|karte|karta|karti|kiya|kiye|"
-                     r"liya|diya|diye|aaye|aate|mila|mile|milta|milti|wo|woh|jo|hum|humne|abhi|tak|show)\b", re.I)
+                     r"liya|diya|diye|aaye|aate|mila|mile|milta|milti|wo|woh|unk[aie]|jo|hum|humne|abhi|tak|show)\b", re.I)
 
 
 def is_hinglish(text: str) -> bool:
@@ -60,6 +65,7 @@ def to_english(text: str) -> str:
     t = " " + text.strip().rstrip("?.!। ") + " "
     for pattern, new in _STEPS:
         t = re.sub(pattern, new, t, flags=re.I)
+    t = re.sub(r"\b(?:zyada|jyada|jyaada|zyaada)\b", "more", t, flags=re.I)
     if re.search(r"\bkis(?:k[aei]|ne)\b", t, re.I):  # "science me highest number kiske aaye"
         t = " who has" + re.sub(r"\bkis(?:k[aei]|ne)\b", " ", t, flags=re.I)
     groups: list[str] = []

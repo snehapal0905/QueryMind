@@ -154,6 +154,9 @@ def make_insight_agent(ctx: RunContext):
         if state.get("sql") and not final:
             limits.append("The SQL step failed after the maximum number of repairs; see the trace for errors.")
         summary_template = " ".join(f["finding"] for f in findings[:3]) or "No result could be computed for this question."
+        last = final or ((state.get("sql") or {}).get("attempts") or [{}])[-1]
+        if not findings and not final and any(e.startswith(("Query returned no rows", "Query returned only NULL")) for e in last.get("errors") or []):
+            summary_template = "No rows in your data match this question."
         summary, writer = summary_template, "template"
         if findings and llm.is_available():
             try:
@@ -161,7 +164,7 @@ def make_insight_agent(ctx: RunContext):
                 summary, writer = out.get("summary") or summary_template, llm.model_name()
             except llm.LLMUnavailable:
                 pass
-        insights = {"notes": (final or {}).get("notes") or [], "summary": summary, "summary_template": summary_template, "writer": writer,
+        insights = {"notes": last.get("notes") or [], "summary": summary, "summary_template": summary_template, "writer": writer,
                     "findings": findings, "recommendations": recs, "limitations": limits}
         return {"insights": insights, "charts": charts,
                 "trace": step("Insight Agent", f"{len(findings)} finding(s), {len(charts)} chart(s), summary by {writer}", t0)}

@@ -4,8 +4,9 @@
     python eval/run_accuracy.py --set locked             # shows only the totals
 
 right      : the correct value is stated, and for "which ..." it is the first one named.
-warned     : not right, but the answer says that something was not understood.
+warned     : not right, but the answer says that something was not understood. A spelling note alone does not count.
 misleading : not right, and nothing warns the person. The number to bring down.
+cautious   : how many of the right answers also carry a warning. Must stay low, or warnings stop meaning anything.
 """
 import argparse
 import json
@@ -18,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 p = argparse.ArgumentParser()
-p.add_argument("--set", default="dev", choices=["dev", "locked"])
+p.add_argument("--set", default="dev", choices=["dev", "dev2", "locked"])
 p.add_argument("--model", default="builtin")
 p.add_argument("--only", default="")
 p.add_argument("--all", action="store_true", help="dev: show right answers too")
@@ -34,13 +35,13 @@ from app.database.models import AgentSession  # noqa: E402
 from app.services import catalog  # noqa: E402
 from app.services.datasets import ingest_file  # noqa: E402
 
-WARN = re.compile(r"(?m)^> |could not|couldn't|cannot|no column|does not have|doesn't have|not in (?:this|your) data", re.I)
+WARN = re.compile(r"(?m)^> (?!I read )|could not|couldn't|cannot|no column|does not have|doesn't have|not in (?:this|your) data", re.I)
 
 
 def number_in(gold: float, text: str) -> bool:
     digits = len(str(gold).split(".")[1]) if not float(gold).is_integer() else 0
     slack = 0.51 * 10 ** -digits
-    for raw in re.findall(r"(?<![\w.-])\d[\d,]*(?:\.\d+)?", text):
+    for raw in re.findall(r"(?<![\w.-])-?\d[\d,]*(?:\.\d+)?", text):
         n = float(raw.replace(",", ""))
         if abs(n - gold) <= slack or (0 < n <= 1 and abs(100 * n - gold) <= slack) or (0 < gold <= 1 and abs(n / 100 - gold) <= slack):
             return True
@@ -61,7 +62,7 @@ renamed = {'"Student Name"': "student_name", '"Maths Marks"': "maths_marks", '"S
 student_cols = [c["name"] for c in catalog.columns(catalog.tables(db)["student_marks"])]
 renamed['"Attendance %"'] = next(c for c in student_cols if c.lower().startswith("attendance"))
 
-tally, by_kind = Counter(), {}
+tally, by_kind, cautious = Counter(), {}, 0
 for q in json.loads((ROOT / f"eval/accuracy_{args.set}.json").read_text(encoding="utf-8")):
     if args.only and q["id"] not in args.only.split(","):
         continue
@@ -92,9 +93,10 @@ for q in json.loads((ROOT / f"eval/accuracy_{args.set}.json").read_text(encoding
         right = number_in(float(gold), shown)
     verdict = "right" if right else "warned" if warned else "misleading"
     tally[verdict] += 1
+    cautious += right and warned and gold is not None
     by_kind.setdefault(q["kind"], Counter())[verdict] += 1
-    if args.set == "dev" and (args.all or not right):
+    if args.set != "locked" and (args.all or not right):
         ran = next((e["result"].get("sql") or e["name"] for e in reversed(events) if e["type"] == "tool_result" and isinstance(e.get("result"), dict)), "")
-        print(f"[{q['id']} {verdict}] {q['question']}\n   gold: {gold}\n   said: {text[:330]!r}\n   ran:  {' '.join(str(ran).split())[:300]}")
-print(json.dumps({"set": args.set, "model": args.model, **tally, "total": sum(tally.values()),
+        print(f"[{q['id']} {verdict}] {q['question']}\n   gold: {gold}\n   said: {text[:700]!r}\n   ran:  {' '.join(str(ran).split())[:300]}")
+print(json.dumps({"set": args.set, "model": args.model, **tally, "total": sum(tally.values()), "cautious": cautious,
                   "by_kind": {k: dict(v) for k, v in by_kind.items()}}))
