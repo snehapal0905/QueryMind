@@ -6,7 +6,7 @@ All numbers below were produced by code in this repository on **synthetic** samp
 ```bash
 cd backend
 python ../eval/run_eval.py          # add --llm to also score an LLM generator
-python -m pytest                    # 32 tests
+python -m pytest                    # 58 tests
 ```
 
 ## Test set
@@ -20,7 +20,7 @@ hand-written gold SQL query and the columns a correct answer needs.
 | Random column ranking (exact expectation) | 0.500 | 0.200 | 0.422 |
 | Dense only (all-MiniLM-L6-v2) | 0.760 | 0.306 | 0.915 |
 | Sparse only (BM25) | 0.854 | **0.402** | **0.972** |
-| **Hybrid (RRF)** | **0.885** | 0.350 | **0.972** |
+| **Hybrid (RRF)** | **0.870** | 0.344 | **0.972** |
 
 Hybrid gives the best recall: dense search finds meaning ("money made" → revenue), BM25 finds
 exact names (`customer_segment`), and RRF keeps both. BM25 is more precise here because
@@ -29,7 +29,7 @@ schema questions often repeat column names literally.
 **Read these numbers against the random row.** Each demo table has only 10 columns, so a
 random ranking already puts half of the relevant columns in the top 5. Hybrid retrieval
 closes about 77% of the gap between random (0.50) and perfect (1.0). The 32-question set is
-small: one question moves recall by 1-3 points, so the hybrid-vs-BM25 gap (0.885 vs 0.854)
+small: one question moves recall by 1-3 points, so the hybrid-vs-BM25 gap (0.870 vs 0.854)
 is about one or two questions and is not statistically meaningful on its own.
 
 ## Wide-table test (80 columns)
@@ -91,6 +91,45 @@ rule, not a single question) and has a regression test in `backend/tests/test_te
 but a fresh held-out question set is needed for an unbiased number. The LLM generator
 (`--llm`) remains the path for phrasings the rules do not cover; the rule-based parser is the
 safe fallback and repair path.
+
+### Filters and rankings (not covered by the 32 questions)
+The 32 questions contain no year, date-range or numeric filters, so 100% there hid real gaps:
+"revenue in 2024" returned the all-time total, and "tenure over 12 months" was ignored.
+`app/sql/conditions.py` now handles these, and `backend/tests/test_question_filters.py` compares 16
+such questions with gold SQL. When part of a question cannot be applied, the answer shows a note.
+As above, these tests were written alongside the fixes, so they are regression tests, not a held-out score.
+
+## Questions the parser had never seen
+
+The 32 questions above were used while fixing the parser. Two new sets were written with their gold SQL
+before the parser was run on them. The first score is the honest one; fixes made afterwards turn a set into a
+regression test.
+
+| Set | First score | Command |
+|---|---|---|
+| 20 new questions on the sample data | **9/20 (45%)** | `run_agent_eval.py --questions agent_questions_heldout.json` |
+| 20 questions on real public data (titanic, tips, mpg), after fixing the first set | **13/20 (65%)**, one of them right by luck | `... --questions agent_questions_real.json --data FOLDER` |
+
+So expect the built-in rules to answer roughly half to two thirds of everyday questions. Use an AI model for the rest.
+General causes fixed: rates rounded to two decimals, `tenure` not matched to `tenure_months`, "customers who
+churned" not read as a filter, shares with a condition, "age" found inside "average", and true/false columns that
+never matched because of upper case.
+
+## Agent with local models
+
+8 questions, most of them beyond the parser (`eval/run_agent_eval.py`), on a 12-thread laptop CPU without a GPU:
+
+| Model | Correct | Wrong and flagged | Wrong without a flag | Median time |
+|---|---|---|---|---|
+| Built-in rules (before the fixes above) | 6/8 | 0 | 2 | 0.3 s |
+| qwen3.5:2b | 5/8 | 1 | 2 | 64 s |
+| qwen3.5:4b | **7/8** | 0 | 1 | 92 s |
+
+Each model ran once on a small set, so treat differences of one question as noise. The agent was improved while
+looking at these questions. In the flagged case the 2B model claimed West makes 99.9% of revenue (correct: 33.5%).
+The 4B model claimed 100% for the same question and was **not** flagged: the check finds numbers that no result
+contains, not wrong queries. Both runs came before the parser learned shares; replayed once afterwards, the 4B
+model answered 33.5%. The table was not rerun.
 
 ## ML (held-out test data)
 

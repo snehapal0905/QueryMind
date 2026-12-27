@@ -4,7 +4,7 @@
 
 # QueryMind AI — Your Autonomous AI Data Scientist
 
-**Upload a dataset · ask in plain English · get answers backed by real SQL and real ML**
+**Upload a dataset · ask in English or Hinglish · get answers backed by real SQL and real ML**
 
 ML + RAG + Agents · FastAPI · LangGraph · Qdrant · DuckDB · scikit-learn · React
 
@@ -16,12 +16,76 @@ QueryMind plans the analysis, retrieves the relevant schema (RAG), writes SQL an
 trains and compares ML models when needed, and explains the result. **Every number in an answer is
 checked against the query or model output before you see it.**
 
-It runs **with no API key** (rule-based planner + SQL parser). Add a Groq or Gemini key and the
-LLM takes over planning, SQL writing and narration, with the same safety checks.
+It runs on your computer, **with no API key**. Use it in four ways, all sharing one set of 33 tools:
+
+| | |
+|---|---|
+| **Web app** | ask anything, dashboards, reports, practice exercises, ML Lab, saved models |
+| **MCP server** | use the same tools from Claude Desktop, Claude Code, Cursor, VS Code and other MCP apps |
+| **Terminal** | `querymind chat`, or `querymind report data.csv` for a finished report |
+| **REST API** | `http://localhost:8000/docs` |
+
+Choose the model that drives it: a free local one through [Ollama](https://ollama.com) (your data stays on your
+computer), Claude, OpenAI or any compatible server, Groq, Gemini, or the built-in rules with no AI model.
+
+## Install
+
+Python 3.11+ and Node 20+ (Node only builds the web pages):
+
+```bash
+git clone https://github.com/snehapal0905/QueryMind.git
+cd QueryMind
+npm --prefix frontend ci && npm --prefix frontend run build
+pip install ".[xgboost]"          # extras: xgboost, embeddings, claude, postgres
+ollama pull qwen3.5:4b            # optional: a free local model for the agent
+
+querymind serve                   # opens http://localhost:8000
+querymind serve --folder ~/data   # also let the agent read files in this folder
+querymind chat                    # the agent in the terminal
+querymind connect claude-desktop  # add the tools to Claude Desktop (also claude-code, cursor, vscode)
+querymind doctor                  # what is installed and what is missing
+```
+
+## What the agent can do
+
+Give it a goal in plain words. It works step by step and shows each step:
+
+* **Load** CSV, TSV, JSON, Parquet, Excel (every sheet), SQLite databases, or a public link you approve
+* **Query** one dataset or join several, and draw charts
+* **Check and clean** data (saved as a new dataset, with a log of changes)
+* **Explain** why a number went up or down, naming only causes that beat chance
+* **Make** a dashboard with filters, or a report in one file you can send to anyone
+* **Test** whether a difference between groups is real or could be chance
+* **Train, save and reuse models**; warn when new data no longer looks like the training data
+* **Forecast, find anomalies, segment** rows
+* **Search documents** (PDF, Word, Markdown, HTML, text), with page numbers
+* **Read files** in folders you allow, and **run Python** after you approve the code
+
+Every number in its answer is looked up in the tool results. A number that is not there is sent back for
+correction, and flagged in the answer if it remains. This catches invented numbers, not every mistake. Python
+code is **not sandboxed**, so read it before you allow it: see [security](docs/security.md).
+
+How it works: [agent, tools and MCP](docs/autopilot.md).
+
+## For students
+
+* **Project pack.** Say *"make a project"* and get one zip: a notebook that runs, a Word report, slides with editable
+  charts, likely viva questions with answers from your results, and the data. Parts you should write yourself are marked.
+* **Practice.** Exercises in SQL, statistics and machine learning made from your own data. Your query is run and its result
+  compared, so any correct query counts. Levels go up as you get things right.
+* **Teach mode.** Each answer adds how it was found and a common mistake.
+* **Hinglish.** *"Sabse zyada revenue kis region ka hai?"* works without an AI model.
+
+## Host it for others
+
+Set `QUERYMIND_ACCOUNTS=1`: people sign up, see only their own data, and have daily limits by plan. There is no payment
+system yet. Read [security](docs/security.md) first, then use the `Dockerfile` or `render.yaml`.
 
 ---
 
-## What it does
+## Quick answers
+
+The original fixed pipeline: one question, one dataset, no AI model needed.
 
 | Ask | What happens |
 |---|---|
@@ -31,7 +95,7 @@ LLM takes over planning, SQL writing and narration, with the same safety checks.
 | *Predict next 3 months revenue* | Monthly series → naive / seasonal naive / Holt-Winters / SARIMA back-tested → forecast with a range |
 | *Analyze this dataset and give me insights* | SQL breakdown + anomaly scan + forecast in one run |
 
-| AI Analyst — SQL question | AI Analyst — anomaly question |
+| SQL question | Anomaly question |
 |---|---|
 | ![SQL answer](docs/images/analyst-sql.jpg) | ![Anomaly answer](docs/images/analyst-anomalies.jpg) |
 
@@ -55,7 +119,7 @@ flowchart LR
 * **Bounded agents.** LangGraph with conditional edges; SQL repair at most twice, then an explicit failure.
 * **Grounded answers.** The Reviewer rejects any summary containing numbers that are not in the results.
 
-Deep dives: [architecture](docs/architecture.md) · [RAG design](docs/rag-design.md) · [ML design](docs/ml-design.md) ·
+Deep dives: [agent, tools and MCP](docs/autopilot.md) · [architecture](docs/architecture.md) · [RAG design](docs/rag-design.md) · [ML design](docs/ml-design.md) ·
 [agents](docs/agents.md) · [database](docs/database.md) · [security](docs/security.md) · [evaluation](docs/evaluation.md) ·
 [roadmap](docs/roadmap.md) · [learning resources](docs/learning-resources.md) · [reference projects & licenses](docs/references.md)
 
@@ -65,10 +129,12 @@ From `eval/run_eval.py` on 32 labelled questions and the synthetic sample data (
 
 | | Result |
 |---|---|
-| Retrieval recall@5, 10-column tables — random / dense / BM25 / **hybrid** | 0.500 / 0.760 / 0.854 / **0.885** |
+| Retrieval recall@5, 10-column tables — random / dense / BM25 / **hybrid** | 0.500 / 0.760 / 0.854 / **0.870** |
 | Retrieval recall@5, 80-column wide table — random / dense / **BM25** / hybrid | 0.062 / 0.568 / **0.735** / 0.652 |
 | Text-to-SQL execution accuracy (rule-based, no LLM) | **100%** (32/32) |
 | Text-to-SQL result accuracy (rule-based, no LLM) | **100%** (32/32)¹ |
+| Same parser on 20 unseen questions about real public data | **65%** (13/20) |
+| Agent with a local 4B model, 8 harder questions | **7/8**, median 92 s on a laptop CPU |
 | Churn classification (held-out) | F1 0.566 · ROC-AUC 0.785 (baseline F1 0.0) |
 | Anomaly detection | 24 of the top 25 flagged rows are injected anomalies |
 | Revenue forecast, 3-month holdout | seasonal naive MAE 12,003 vs naive 41,125 |
@@ -85,7 +151,8 @@ From `eval/run_eval.py` on 32 labelled questions and the synthetic sample data (
 | Frontend | React 19, Vite, Tailwind CSS v4, Recharts, lucide-react |
 | Backend | Python, FastAPI (REST + NDJSON streaming) |
 | Agents | LangGraph |
-| LLM (optional) | Groq (Llama 3.3 70B) or Gemini, over plain HTTPS |
+| LLM (optional) | Ollama, Claude (official SDK), OpenAI-compatible servers, Groq, Gemini |
+| MCP | official Python SDK, stdio and streamable HTTP |
 | SQL | DuckDB + SQLGlot |
 | RAG | sentence-transformers all-MiniLM-L6-v2 · Qdrant (local mode) · rank-bm25 · RRF |
 | ML | scikit-learn, XGBoost, statsmodels |
@@ -93,14 +160,9 @@ From `eval/run_eval.py` on 32 labelled questions and the synthetic sample data (
 | Reports | ReportLab (PDF), Markdown, CSV |
 | Deploy | Docker, docker-compose, nginx |
 
-## Quick start
-
-**Requirements:** Python 3.11+, Node 20+.
+## Development setup
 
 ```bash
-git clone https://github.com/snehapal0905/QueryMind.git
-cd QueryMind
-
 # 1) Backend
 cd backend
 python -m venv venv
@@ -116,16 +178,21 @@ npm install
 npm run dev                      # http://localhost:5173
 ```
 
-Open the app → **Datasets** → load `retail_sales.csv` or `customer_churn.csv` → **AI Analyst**.
+Open the app → **Datasets** → load `retail_sales.csv` or `customer_churn.csv` → **Quick answers**.
+Started this way, the app runs in hosted mode: no file access, no Python, no `/mcp`. Set `QUERYMIND_LOCAL=1` to turn them on.
 
 **Docker:** `docker compose up --build` → http://localhost:8080
+
+**Hosting:** the root `Dockerfile` serves the API and the web app from one port, and `render.yaml` is a
+Render blueprint for it. There is no login, so host it with demo data only.
 
 **Tests and evaluation:**
 
 ```bash
 cd backend
-python -m pytest                 # 32 tests, no network or API key needed
+python -m pytest                 # no network or API key needed
 python ../eval/run_eval.py       # retrieval + Text-to-SQL metrics → eval/results.json
+python ../eval/run_agent_eval.py --model builtin   # agent benchmark; or --model ollama:qwen3.5:4b
 ```
 
 ## API overview
@@ -137,7 +204,10 @@ python ../eval/run_eval.py       # retrieval + Text-to-SQL metrics → eval/resu
 | `POST /api/datasets/{id}/sql` | SQL Explorer (validated, audited) |
 | `GET /api/datasets/{id}/knowledge/search?q=&mode=hybrid\|dense\|sparse` | try the retriever |
 | `POST /api/datasets/{id}/ml/{predict,anomalies,clusters,forecast}` | ML Lab |
-| `POST /api/agent/stream` | ask a question; streams each agent step (NDJSON) |
+| `POST /api/autopilot/message` | talk to the agent; streams steps, approvals and the answer (NDJSON) |
+| `GET /api/models` · `POST /api/models/{id}/{predict,score}` | saved models |
+| `/mcp` | MCP over HTTP (local mode) |
+| `POST /api/agent/stream` | quick answer; streams each agent step (NDJSON) |
 | `GET /api/agent/runs` · `GET /api/agent/runs/{id}` | run history and trace |
 | `GET /api/reports/{run_id}.{pdf,md,csv}` | downloadable report |
 | `GET /api/agent/graph` | LangGraph diagram (Mermaid) |
@@ -148,14 +218,17 @@ Interactive docs at `http://localhost:8000/docs`.
 
 ```
 backend/app/
-  agents/    planner · analyst · sql_agent (retriever, validator, repair) · ml_agent · insight_agent · reviewer · graph
+  agents/    autopilot (open-ended agent) · planner · analyst · sql_agent (retriever, validator, repair) · ml_agent · insight_agent · reviewer · graph
   rag/       chunking (+ metric layer) · embeddings · vector_store (Qdrant) · retrieval (BM25 + RRF) · ingestion
-  sql/       validator (SQLGlot) · generator (LLM + rule-based) · executor
+  sql/       validator (SQLGlot) · generator (LLM + rule-based) · conditions (filters) · executor
   ml/        preprocessing · supervised · anomaly · clustering · forecasting · task_detection
   services/  data_engine (DuckDB) · profiling · datasets · ml_service · agent_service · reports
   database/  SQLAlchemy models (users, projects, datasets, runs, SQL audit, experiments, insights)
   api/       FastAPI routes
-frontend/src/  pages (Overview, Datasets, AI Analyst, ML Lab, Agent Activity, How it works) · components
+  tools/     the 33 typed tools shared by the agent, MCP server and web app
+  llm/       one chat interface over Ollama, Claude and OpenAI-compatible servers
+  mcp_server.py · cli.py
+frontend/src/  pages (Overview, Agent, Datasets, Quick answers, ML Lab, Saved models, Connect apps, Agent Activity, How it works) · components
 eval/          questions.json · run_eval.py · results.json
 datasets/      generate_samples.py · sample_data/ (synthetic)
 docs/          architecture, RAG, ML, agents, database, security, evaluation, roadmap, resources, references

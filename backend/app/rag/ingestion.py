@@ -11,3 +11,9 @@ def index_dataset(ds: Dataset) -> int:
 def remember_example(ds: Dataset, question: str, sql: str) -> None:
     """Store a successful question->SQL pair so similar future questions retrieve it."""
     vector_store.upsert_chunks(ds.id, [example_chunk(ds.table_name, question, sql)])
+
+
+def ensure_indexed(ds: Dataset) -> None:
+    """Index on demand: covers an in-memory store and a changed embedding model."""
+    if not vector_store.has_dataset(ds.id):
+        index_dataset(ds)

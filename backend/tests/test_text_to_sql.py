@@ -44,3 +44,39 @@ def test_rule_based_sql_output_shape(request, fixture, question, columns):
     out = safe_execute(None, ds, rule_based_sql(question, ds.table_name, ds.profile)["sql"])
     assert out["ok"], out["errors"]
     assert out["result"]["columns"] == columns
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("What percentage of total revenue comes from the West region?", [["West", 33.5]]),
+    ("What share of revenue does each region have?", [["West", 33.5], ["South", 24.5], ["North", 22.5], ["East", 19.5]]),
+])
+def test_share_uses_the_total_over_every_group(client, retail, question, expected):
+    ds = client.get(f"/api/datasets/{retail['id']}").json()
+    from app.sql.generator import rule_based_sql
+    out = client.post(f"/api/datasets/{retail['id']}/sql",
+                      json={"sql": rule_based_sql(question, ds["table_name"], ds["profile"])["sql"]}).json()
+    assert out["ok"], out["errors"]
+    assert [[r[0], r[-1]] for r in out["result"]["rows"]] == expected
+
+
+def test_two_step_question_is_not_answered_silently(client, retail):
+    from app.sql.generator import rule_based_sql
+    ds = client.get(f"/api/datasets/{retail['id']}").json()
+    q = "In the region with the highest revenue, which product category sells the most units?"
+    assert any("two steps" in n for n in rule_based_sql(q, ds["table_name"], ds["profile"])["notes"])
+
+
+def test_words_inside_other_words_and_true_false_columns(tmp_path):
+    import duckdb
+    import pandas as pd
+    from app.services.profiling import profile_dataframe
+    from app.sql.generator import rule_based_sql
+    people = pd.DataFrame({"survived": [1, 0, 1, 0] * 5, "sex": ["male", "female"] * 10, "age": range(20, 40),
+                           "fare": [10.0, 20.0, 30.0, 40.0] * 5, "alone": [True, False, True, True] * 5})
+    profile, con = profile_dataframe(people), duckdb.connect()
+    con.register("people", people)
+    ask = lambda q: con.execute(rule_based_sql(q, "people", profile)["sql"]).fetchall()  # noqa: E731
+    assert ask("What is the average fare?") == [(25.0,)]                    # not the age column
+    assert ask("How many people were travelling alone?")[0][-1] == 15       # 'true' and 'True' are the same value
+    assert ask("What was the survival rate for males?")[0][-1] == 1.0
+    assert rule_based_sql("What is the refund rate?", "people", profile)["notes"]

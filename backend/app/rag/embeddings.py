@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from functools import lru_cache
 
 import numpy as np
@@ -54,8 +55,21 @@ class SentenceTransformerEmbedder:
         return np.asarray(self.model.encode(texts, normalize_embeddings=True), dtype=np.float32)
 
 
-@lru_cache(maxsize=1)
+_lock = threading.Lock()
+
+
 def get_embedder():
+    with _lock:  # a request during start-up waits for the model instead of loading it twice
+        return _load_embedder()
+
+
+def embedder_name() -> str:
+    """For status pages: never waits for the model to load."""
+    return _load_embedder().name if _load_embedder.cache_info().currsize else "loading…"
+
+
+@lru_cache(maxsize=1)
+def _load_embedder():
     backend = settings.embedding_backend
     if backend in {"auto", "sentence-transformers"}:
         try:

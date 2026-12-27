@@ -76,7 +76,7 @@ def infer_metrics(table: str, columns: list[dict]) -> list[dict]:
             values = [str(v["value"]) for v in c["top_values"]]
             positive = next((v for v in values if v.lower() in {"yes", "true", "1"}), values[0])
             metrics.append({"name": f"{c['name']}_rate",
-                            "sql": f"AVG(CASE WHEN CAST({c['name']} AS VARCHAR) = '{positive}' THEN 1.0 ELSE 0 END)",
+                            "sql": f"AVG(CASE WHEN LOWER(CAST({c['name']} AS VARCHAR)) = '{positive.lower()}' THEN 1.0 ELSE 0 END)",
                             "description": f"Share / rate / percentage of rows where {c['name']} is {positive}"})
     return metrics
 

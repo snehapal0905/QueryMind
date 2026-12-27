@@ -1,0 +1,122 @@
+[
+ {
+  "id": "t1",
+  "kind": "real-unseen",
+  "question": "How many passengers survived?",
+  "gold": "SELECT COUNT(*) FROM titanic WHERE survived=1"
+ },
+ {
+  "id": "t2",
+  "kind": "real-unseen",
+  "question": "What was the survival rate for females?",
+  "gold": "SELECT ROUND(100.0*AVG(survived),1) FROM titanic WHERE sex='female'"
+ },
+ {
+  "id": "t3",
+  "kind": "real-unseen",
+  "question": "Which passenger class had the highest average fare?",
+  "gold": "SELECT class FROM titanic GROUP BY 1 ORDER BY AVG(fare) DESC LIMIT 1"
+ },
+ {
+  "id": "t4",
+  "kind": "real-unseen",
+  "question": "What is the average age of passengers in First class?",
+  "gold": "SELECT ROUND(AVG(age),1) FROM titanic WHERE class='First'"
+ },
+ {
+  "id": "t5",
+  "kind": "real-unseen",
+  "question": "How many passengers were travelling alone?",
+  "gold": "SELECT COUNT(*) FROM titanic WHERE alone"
+ },
+ {
+  "id": "t6",
+  "kind": "real-unseen",
+  "question": "What was the most expensive fare?",
+  "gold": "SELECT ROUND(MAX(fare),1) FROM titanic"
+ },
+ {
+  "id": "t7",
+  "kind": "real-unseen",
+  "question": "How many passengers embarked from Southampton?",
+  "gold": "SELECT COUNT(*) FROM titanic WHERE embark_town='Southampton'"
+ },
+ {
+  "id": "t8",
+  "kind": "real-unseen",
+  "question": "What percentage of passengers were male?",
+  "gold": "SELECT ROUND(100.0*AVG(CASE WHEN sex='male' THEN 1 ELSE 0 END),1) FROM titanic"
+ },
+ {
+  "id": "p1",
+  "kind": "real-unseen",
+  "question": "What is the average tip?",
+  "gold": "SELECT ROUND(AVG(tip),1) FROM tips"
+ },
+ {
+  "id": "p2",
+  "kind": "real-unseen",
+  "question": "Which day has the highest total bill?",
+  "gold": "SELECT day FROM tips GROUP BY 1 ORDER BY SUM(total_bill) DESC LIMIT 1"
+ },
+ {
+  "id": "p3",
+  "kind": "real-unseen",
+  "question": "What is the average tip for smokers?",
+  "gold": "SELECT ROUND(AVG(tip),2) FROM tips WHERE smoker='Yes'"
+ },
+ {
+  "id": "p4",
+  "kind": "real-unseen",
+  "question": "How many bills were over 30?",
+  "gold": "SELECT COUNT(*) FROM tips WHERE total_bill>30"
+ },
+ {
+  "id": "p5",
+  "kind": "real-unseen",
+  "question": "Average total bill by time of day",
+  "gold": "SELECT time, ROUND(AVG(total_bill),1) FROM tips GROUP BY 1 ORDER BY 2 DESC LIMIT 1"
+ },
+ {
+  "id": "p6",
+  "kind": "real-unseen",
+  "question": "What is the median total bill?",
+  "gold": "SELECT ROUND(MEDIAN(total_bill),1) FROM tips"
+ },
+ {
+  "id": "m1",
+  "kind": "real-unseen",
+  "question": "Which origin has the best average mpg?",
+  "gold": "SELECT origin FROM mpg GROUP BY 1 ORDER BY AVG(mpg) DESC LIMIT 1"
+ },
+ {
+  "id": "m2",
+  "kind": "real-unseen",
+  "question": "How many cars have 8 cylinders?",
+  "gold": "SELECT COUNT(*) FROM mpg WHERE cylinders=8"
+ },
+ {
+  "id": "m3",
+  "kind": "real-unseen",
+  "question": "What is the average horsepower of cars from japan?",
+  "gold": "SELECT ROUND(AVG(horsepower),1) FROM mpg WHERE origin='japan'"
+ },
+ {
+  "id": "m4",
+  "kind": "real-unseen",
+  "question": "How many cars weigh more than 4000?",
+  "gold": "SELECT COUNT(*) FROM mpg WHERE weight>4000"
+ },
+ {
+  "id": "m5",
+  "kind": "real-unseen",
+  "question": "What is the heaviest car?",
+  "gold": "SELECT name FROM mpg ORDER BY weight DESC LIMIT 1"
+ },
+ {
+  "id": "m6",
+  "kind": "real-unseen",
+  "question": "Average weight by origin",
+  "gold": "SELECT origin, ROUND(AVG(weight),0) FROM mpg GROUP BY 1 ORDER BY 2 DESC LIMIT 1"
+ }
+]

@@ -47,7 +47,7 @@ function Prediction({ dataset, profile }) {
             <DataTable columns={['model', `CV ${r.cv_metric}`, '± std', ...metricKeys, 'seconds']}
               rows={r.models.map((m) => [m.model + (m.model === r.best_model ? ' ★' : ''), m.cv_score, m.cv_std, ...metricKeys.map((k) => m.test_metrics[k]), m.train_seconds])} />
           </div>
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <SimpleBar title="Feature importance (permutation)" horizontal xLabel="feature" yLabel="importance"
               data={r.feature_importance.slice(0, 10).map((f) => ({ x: f.feature, y: f.importance }))} />
             {r.confusion_matrix && (
@@ -117,11 +117,11 @@ function Clusters({ dataset }) {
       {r && (
         <>
           <Reason text={r.selection_reason} />
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <SimpleBar title="Silhouette score by k (higher is better)" xLabel="k" yLabel="silhouette" data={r.k_scores.map((s) => ({ x: `k=${s.k}`, y: s.silhouette }))} />
             <ClusterScatter title="Segments (2-D PCA projection)" data={r.projection} />
           </div>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {r.clusters.map((c) => (
               <div key={c.cluster} className="card p-4">
                 <div className="flex items-baseline justify-between"><span className="font-semibold">Segment {c.cluster}</span><span className="text-xs text-slate-500">{c.size.toLocaleString()} rows · {c.share_pct}%</span></div>

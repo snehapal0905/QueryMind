@@ -11,8 +11,12 @@ import re
 from app.rag.chunking import column_roles, infer_metrics
 from app.rag.embeddings import tokenize
 
+WORD_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+            "nine": 9, "ten": 10, "twelve": 12}
+LEAVE = r"\b(leav(e|es|ing)|quit(s|ting)?|cancel\w*|attrition)\b"
+
 PATTERNS = {
-    "forecasting": r"forecast|next (month|quarter|year|week)|future|predict(ed)? (sales|revenue|demand)|projection|upcoming",
+    "forecasting": r"forecast|next (\w+ )?(day|week|month|quarter|year)s?\b|future|predict(ed)? (sales|revenue|demand)|projection|upcoming",
     "anomaly_detection": r"anomal|unusual|outlier|suspicious|fraud|strange|odd|abnormal|weird",
     "clustering": r"segment(s|ation)? (the |my )?customers|group (similar|customers)|cluster|segmentation|personas?|similar (customers|users)",
     "prediction": r"predict|classif|which .* (will|likely)|likely to|churn model|drivers? of|what (drives|affects|influences)|feature importance|regression|estimate",
@@ -32,6 +36,11 @@ def pick_target(question: str, profile: dict) -> str | None:
     q = question.lower()
     toks = {t.rstrip("s") for t in tokenize(question)}
     candidates = [c for c in cols if c["semantic_type"] in {"numeric", "boolean", "categorical"}]
+    # 0) "likely to leave" means churn, even when another column is also named
+    if re.search(LEAVE, q):
+        churn = next((c["name"] for c in candidates if re.search(r"churn|attrition", c["name"].lower())), None)
+        if churn:
+            return churn
     # 1) a column named in the question, preferring the one after "predict"/"of"
     m = re.search(r"(predict|forecast|estimate|classify|drivers? of|affects?|influences?)\s+(whether\s+)?([\w\s]+)", q)
     phrase = m.group(3) if m else q
@@ -75,7 +84,11 @@ def forecast_spec(question: str, table: str, profile: dict) -> dict | None:
     else:
         expr, name = None, "row count"
     grain = "week" if "week" in q else ("quarter" if "quarter" in q else "month")
-    m = re.search(r"next (\d+)", q)
-    horizon = int(m.group(1)) if m else (1 if re.search(r"next (month|week|quarter)\b", q) else 3)
+    horizon = 3
+    m = re.search(r"next (?:(\w+) )?(day|week|month|quarter|year)(s?)\b", q)
+    if m:
+        count, unit, plural = m.groups()
+        n = int(count) if count and count.isdigit() else WORD_NUM.get(count or "", 3 if plural else 1)
+        grain, horizon = ("month", 12 * n) if unit == "year" else (unit, n)
     return {"date_col": dates[0], "value_expr": expr, "value_name": name, "grain": grain,
-            "horizon": max(1, min(horizon, 12))}
+            "horizon": max(1, min(horizon, 30 if grain == "day" else 12))}
