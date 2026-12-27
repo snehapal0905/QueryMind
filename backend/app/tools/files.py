@@ -111,9 +111,11 @@ def _import(ctx: ToolContext, p: Path, table: str | None) -> dict:
             out["not_loaded"] = names[MAX_TABLES:]
         return out
     if p.suffix.lower() in data_engine.ALLOWED_EXTENSIONS:
-        ds = datasets.ingest_file(ctx.db, p, p.name, index=False)
-        table = next(n for n, d in catalog.tables(ctx.db).items() if d.id == ds.id)
-        return {"dataset": {"id": ds.id, "table": table, "rows": ds.rows, "columns": ds.columns}}
+        made = datasets.ingest_upload(ctx.db, p, p.name, index=False)
+        names = {d.id: n for n, d in catalog.tables(ctx.db).items()}
+        loaded = [{"id": d.id, "table": names[d.id], "rows": d.rows, "columns": d.columns} for d in made]
+        notes = list(dict.fromkeys(n for d in made for n in d.profile["read_notes"]))
+        return {**({"dataset": loaded[0]} if len(loaded) == 1 else {"datasets": loaded}), **({"changed_while_reading": notes} if notes else {})}
     doc = documents.add(ctx.db, p)
     return {"document": {"id": doc.id, "name": doc.name, "chunks": doc.chunks}}
 

@@ -30,12 +30,13 @@ def upload_dataset(file: UploadFile = File(...), project_id: int | None = None,
         shutil.copyfileobj(file.file, tmp)
         tmp_path = Path(tmp.name)
     try:
-        ds = svc.ingest_file(db, tmp_path, file.filename or "upload.csv", project_id)
+        made = svc.ingest_upload(db, tmp_path, file.filename or "upload.csv", project_id)
     except svc.DatasetError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
-    return svc.dataset_summary(ds)
+    first = max(made, key=lambda d: d.rows)  # of several sheets, the one with most rows is the one to open
+    return {**svc.dataset_summary(first), "others": [svc.dataset_summary(d) for d in made if d.id != first.id]}
 
 
 @router.get("/samples")

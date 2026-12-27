@@ -90,7 +90,7 @@ def _read_json(path: Path) -> pd.DataFrame:
     return df
 
 
-def read_file(path: Path, notes: list[str] | None = None) -> pd.DataFrame:
+def read_file(path: Path, notes: list[str] | None = None, sheet: str | None = None) -> pd.DataFrame:
     """`notes` collects what was changed or left out while reading, for the person."""
     notes = [] if notes is None else notes
     ext = path.suffix.lower()
@@ -99,14 +99,14 @@ def read_file(path: Path, notes: list[str] | None = None) -> pd.DataFrame:
     elif ext in {".json", ".jsonl", ".ndjson"}:
         df = _read_json(path)
     elif ext in {".xlsx", ".xls"}:
-        df = tidy.read_excel(path, notes)
+        df = tidy.read_excel(path, notes, sheet)
     elif ext == ".parquet":
         df = pd.read_parquet(path)
     else:
         raise ValueError(f"Unsupported file type: {ext}")
     semicolon = df.attrs.pop("semicolon", False)
     df.columns = safe_column_names(df.columns)
-    return tidy.tidy(df, notes, semicolon)
+    return tidy.dates_only(df, notes) if ext == ".parquet" else tidy.tidy(df, notes, semicolon)
 
 
 def to_parquet(df: pd.DataFrame, dest: Path) -> Path:

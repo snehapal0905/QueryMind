@@ -1,6 +1,7 @@
 """Dataset lifecycle: validate upload -> read -> profile -> store Parquet -> record metadata."""
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database.models import Dataset, DatasetColumn, Project
 from app.rag import ingestion, vector_store
-from app.services import accounts, data_engine
+from app.services import accounts, data_engine, tidy
 from app.services.profiling import profile_dataframe
 
 
@@ -38,7 +39,7 @@ def validate_upload(file_name: str, size_bytes: int) -> None:
 
 
 def ingest_file(db: Session, src_path: Path, file_name: str, project_id: int | None = None,
-                index: bool = True) -> Dataset:
+                index: bool = True, sheet: str | None = None) -> Dataset:
     """index=False skips the search index; it is then built the first time something searches it."""
     validate_upload(file_name, src_path.stat().st_size)
     accounts.check_upload(db, src_path.stat().st_size)
@@ -48,7 +49,7 @@ def ingest_file(db: Session, src_path: Path, file_name: str, project_id: int | N
 
     try:
         notes: list[str] = []
-        df = data_engine.read_file(src_path, notes)
+        df = data_engine.read_file(src_path, notes, sheet)
     except Exception as exc:  # pandas raises many error types for malformed files
         raise DatasetError(f"Could not read file: {exc}") from exc
     if df.empty or len(df.columns) == 0:
@@ -74,6 +75,41 @@ def ingest_file(db: Session, src_path: Path, file_name: str, project_id: int | N
     if index:
         ingestion.index_dataset(dataset)  # schema-aware RAG knowledge base
     return dataset
+
+
+MAX_SHEETS = 10
+
+
+def ingest_upload(db: Session, src_path: Path, file_name: str, project_id: int | None = None, index: bool = True) -> list[Dataset]:
+    """Like ingest_file, but every sheet of a workbook that holds a table becomes a dataset of its own."""
+    validate_upload(file_name, src_path.stat().st_size)
+    sheets: list[str] = []
+    if Path(file_name).suffix.lower() in {".xlsx", ".xls"}:
+        try:
+            sheets = tidy.sheet_names(src_path)
+        except Exception as exc:  # as in ingest_file: many error types for damaged files
+            raise DatasetError(f"Could not read file: {exc}") from exc
+    if len(sheets) < 2:
+        return [ingest_file(db, src_path, file_name, project_id, index, sheets[0] if sheets else None)]
+    out: list[Dataset] = []
+    left = sheets[MAX_SHEETS:]
+    for i, sheet in enumerate(sheets[:MAX_SHEETS]):
+        # "Sheet1" says nothing, so the file's own name stays in front of it.
+        name = f"{Path(file_name).stem} {sheet}" if re.fullmatch(r"(?i)sheet\s*\d*", sheet.strip()) else sheet.strip()
+        try:
+            out.append(ingest_file(db, src_path, re.sub(r'[\\/:*?"<>|]', "_", name) + Path(file_name).suffix.lower(), project_id, index, sheet))
+        except accounts.LimitReached:
+            if not out:
+                raise
+            left = sheets[i:]
+            break
+    note = f"{file_name} has {len(sheets)} sheets with data. Loaded as separate datasets: {', '.join(d.table_name for d in out)}."
+    if left:
+        note += f" Not loaded: {', '.join(left)}."
+    for ds in out:
+        ds.profile = {**ds.profile, "read_notes": [note, *ds.profile["read_notes"]]}
+    db.commit()
+    return out
 
 
 def dataset_summary(ds: Dataset) -> dict:

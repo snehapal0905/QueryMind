@@ -128,8 +128,8 @@ def chat(args) -> None:
         if path.suffix.lower() in documents.EXTENSIONS:
             print(f"Added document {documents.add(db, path).name}")
         else:
-            ds = datasets.ingest_file(db, path, path.name)
-            print(f"Loaded {ds.file_name}: {ds.rows:,} rows, {ds.columns} columns")
+            for ds in datasets.ingest_upload(db, path, path.name):
+                print(f"Loaded {ds.file_name}: {ds.rows:,} rows, {ds.columns} columns")
     choices = [o["id"] for o in llm_chat.options()] + [autopilot.BUILTIN]
     model = args.model or choices[0]
     if model not in choices:

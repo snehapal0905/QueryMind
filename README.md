@@ -25,7 +25,7 @@ It runs on your computer, **with no API key**. Use it in four ways, all sharing 
 | **Terminal** | `querymind chat`, or `querymind report data.csv` for a finished report |
 | **REST API** | `http://localhost:8000/docs` |
 
-Files are read as people keep them: title rows above the header, "₹1,20,000", "85%", day-first dates, a total row at the end.
+Files are read as people keep them: title rows above the header, "₹1,20,000", "85%", day-first dates, a total row at the end. Every sheet of an Excel workbook becomes its own dataset.
 Every change made while reading is listed on the dataset's page, and the original file is kept.
 
 Choose the model that drives it: a free local one through [Ollama](https://ollama.com) (your data stays on your

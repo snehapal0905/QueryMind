@@ -117,3 +117,29 @@ def test_the_notes_reach_the_person(client):
         assert r["rows"] == 2 and any("fee" in n for n in notes) and any("Total" in n for n in notes)
     finally:
         client.delete(f"/api/datasets/{r['id']}")
+
+
+def test_every_sheet_becomes_a_dataset_and_they_can_be_joined(client, tmp_path):
+    p = tmp_path / "zshop.xlsx"
+    with pd.ExcelWriter(p) as w:
+        pd.DataFrame({"product_id": [1, 2], "category": ["Toys", "Books"], "unit_price": [10.5, 20.5]}).to_excel(w, sheet_name="zItems", index=False)
+        pd.DataFrame({"order_id": [1, 2, 3], "product_id": [1, 1, 2], "quantity": [1, 2, 4]}).to_excel(w, sheet_name="zSold", index=False)
+        pd.DataFrame().to_excel(w, sheet_name="Notes", index=False)
+        pd.DataFrame({"x": [1, 2], "y": [3, 4]}).to_excel(w, sheet_name="Sheet4", index=False)
+    r = client.post("/api/datasets/upload", files={"file": ("zshop.xlsx", p.read_bytes(), "application/octet-stream")}).json()
+    made = [r, *r["others"]]
+    try:
+        assert {d["table_name"] for d in made} == {"zitems", "zsold", "zshop_sheet4"} and r["table_name"] == "zsold"
+        out = client.post("/api/autopilot/message", json={"text": "revenue by category", "model": "builtin", "dataset_id": r["id"]}).text
+        assert "zsold and zitems, joined" in out and "82" in out  # 4 x 20.5
+    finally:
+        for d in made:
+            client.delete(f"/api/datasets/{d['id']}")
+
+
+def test_a_saved_result_is_kept_as_it_is(tmp_path):
+    p = tmp_path / "r.parquet"
+    pd.DataFrame({"dept": ["CSE", "ECE", "Total"], "n": [1, 2, 3], "mark": ["-", "5", "6"]}).to_parquet(p)
+    notes = []
+    df = data_engine.read_file(p, notes)
+    assert len(df) == 3 and list(df["mark"]) == ["-", "5", "6"] and not notes

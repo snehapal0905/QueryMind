@@ -74,10 +74,21 @@ def read_csv(path: Path, notes: list[str], sep: str | None = None) -> pd.DataFra
     return df
 
 
-def read_excel(path: Path, notes: list[str]) -> pd.DataFrame:
+def sheet_names(path: Path) -> list[str]:
+    """Sheets that hold a table: at least a header, a row and two columns."""
     with pd.ExcelFile(path) as book:
-        sheet = book.sheet_names[0]
-        if len(book.sheet_names) > 1:
+        out = []
+        for name in book.sheet_names:
+            top = book.parse(name, header=None, nrows=25).dropna(how="all").dropna(how="all", axis=1)
+            if len(top) >= 2 and len(top.columns) >= 2:
+                out.append(name)
+        return out
+
+
+def read_excel(path: Path, notes: list[str], sheet: str | None = None) -> pd.DataFrame:
+    with pd.ExcelFile(path) as book:
+        chosen, sheet = sheet, sheet or book.sheet_names[0]
+        if chosen is None and len(book.sheet_names) > 1:
             others = ", ".join(map(str, book.sheet_names[1:6]))
             notes.append(f'Read the first sheet, "{sheet}". Not read: {others}. Save a sheet as its own file to use it.')
         head = book.parse(sheet, header=None, nrows=25)
@@ -151,6 +162,14 @@ def _dates(s: pd.Series, name: str, notes: list[str]) -> pd.Series | None:
     if lost := int(parsed.isna().sum()):
         notes.append(f"{name}: {lost:,} value{'s' * (lost > 1)} could not be read as a date and {'are' if lost > 1 else 'is'} empty now.")
     return parsed.reindex(s.index)
+
+
+def dates_only(df: pd.DataFrame, notes: list[str]) -> pd.DataFrame:
+    """For typed files and results saved by the app: their words, dashes and totals are meant as they are."""
+    for c in df.columns:
+        if _is_text(df[c]) and re.search(r"date|time|day|month", c, re.I) and (dates := _dates(df[c], c, notes)) is not None:
+            df[c] = dates
+    return df
 
 
 def tidy(df: pd.DataFrame, notes: list[str], semicolon: bool = False) -> pd.DataFrame:
