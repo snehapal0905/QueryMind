@@ -34,6 +34,10 @@ from app.llm import chat as llm_chat
 from app.llm.client import LLMUnavailable, rules_only
 from app.llm.hinglish import to_english
 from app.agents import everyday, followup
+from app.agents.charts import chart_from_sql
+from app.agents.insight_agent import sql_findings
+from app.sql import joined
+from app.sql.generator import rule_based_sql
 from app.services import catalog, preferences
 from app.sql import phrasing
 
@@ -492,13 +496,40 @@ def _explain_sql(sql: str) -> str:
     return text[0].upper() + text[1:] + "." + tip
 
 
-def _last_question(run: Run) -> tuple[str, Dataset] | None:
-    """The full text and dataset of the last question answered with a query, unless something else was done since."""
+def _last_question(run: Run) -> tuple[str, Dataset, dict] | None:
+    """The full text, dataset and profile (of the joined tables, if it used several) of the last question answered with a query, unless something else was done since."""
     last = next((e for e in reversed(run.row.events or []) if e["type"] == "tool_call"), None)
-    if last is None or last["name"] != "classic_pipeline":
+    if last is None or last["name"] not in {"classic_pipeline", "joined_tables"}:
         return None
     ds = catalog.tables(run.db).get(last["args"].get("dataset"))
-    return (last["args"]["question"], ds) if ds else None
+    star = next((s for s in joined.stars(run.db) if s.base == last["args"].get("dataset")), None) if last["name"] == "joined_tables" else None
+    return (last["args"]["question"], ds, star.profile if star else ds.profile) if ds else None
+
+
+def _joined(run: Run, text: str, name: str, ds: Dataset, unsure: str) -> dict | None:
+    """The answer over several files, when one file cannot answer cleanly."""
+    if len(catalog.tables(run.db)) < 2:
+        return None
+    alone = [n for n in rule_based_sql(text, ds.table_name, ds.profile)["notes"] if not n.startswith("I read ")]
+    return joined.answer(run.db, text, name) if alone or unsure or joined.lacks(text, name, ds.profile) else None
+
+
+def _say_joined(run: Run, wide: dict, text: str, continued: str, notes: list[str], teach: bool) -> Iterator[dict]:
+    tid, star = f"b{len(run.events)}", wide["star"]
+    yield run._emit({"type": "tool_call", "id": tid, "name": "joined_tables", "args": {"dataset": star.base, "question": text, "tables": wide["tables"]}})
+    result = wide["result"]
+    chart = chart_from_sql(result, text[:1].upper() + text[1:]) if len(result["rows"]) > 1 else None
+    yield run._emit({"type": "tool_result", "id": tid, "name": "joined_tables", "ok": True, "charts": [{**chart, "sql": wide["sql"]}] if chart else [],
+                     "ms": round(result.get("execution_ms") or 0), "result": {"sql": wide["sql"], "columns": result["columns"], "rows": result["rows"][:50]}})
+    msg = " ".join(f["finding"] for f in sql_findings(text, wide)[:3]) or "No rows in your data match this question."
+    msg = (f"*{continued[:1].upper()}{continued[1:]}:*\n\n" if continued else "") + msg
+    msg += f"\n\n*From {', '.join(wide['tables'][:-1])} and {wide['tables'][-1]}, joined.*\n\n*How I read it: {wide['explanation']}*"
+    msg += "".join(f"\n\n> {n}" for n in [*notes, *wide["notes"]])
+    if teach:
+        msg += "\n\n**How it works:** The files are linked by a shared key, such as a customer number. " \
+               "A common mistake is joining on a key that repeats on both sides, which multiplies rows and inflates totals."
+    ideas = [] if notes or wide["notes"] or not result["rows"] else followup.suggest(text, star.base, star.profile, rules=lambda q: joined.joined_sql(q, star))
+    yield run._emit({"type": "message", "text": msg, "unsupported": [], "next": ideas})
 
 
 def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
@@ -510,8 +541,8 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     text, spelling = phrasing.fix_spelling(text, set().union(*(phrasing.vocabulary(d.profile) for d in catalog.tables(run.db).values())))
     continued = ""
     if before := _last_question(run):
-        asked, ds_before = before
-        if merged := followup.merge(asked, text, ds_before.profile):
+        asked, ds_before, profile = before
+        if merged := followup.merge(asked, text, profile):
             text = continued = merged
             said, open_id = merged.lower(), ds_before.id
     ranked, q = _rank_datasets(run.db, text, open_id), text.lower()
@@ -610,6 +641,8 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         if prefs.teach and "error" not in r and call[0] in _HOW:
             msg += f"\n\n**How it works:** {_HOW[call[0]]}"
         yield run._emit({"type": "message", "text": msg, "unsupported": []})
+    elif wide := _joined(run, text, name, ds, _other_reading(ranked, open_id)):
+        yield from _say_joined(run, wide, text, continued, [phrasing.spelling_note(spelling)] if spelling else [], prefs.teach)
     else:
         tid = f"b{len(run.events)}"
         yield run._emit({"type": "tool_call", "id": tid, "name": "classic_pipeline", "args": {"dataset": name, "question": text}})

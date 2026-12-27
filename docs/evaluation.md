@@ -179,6 +179,11 @@ Student and staff tables (`tests/test_other_tables.py`, 25 questions with gold S
 "second highest salary" the highest, "students by semester" added up semester numbers, and "managers in IT" ignored IT, all with no
 warning. Fixing these took the locked score from 23 to 25.
 
+Questions over several linked files (`app/sql/joined.py`, `tests/test_joined.py`, 12 questions with gold SQL) are answered without a
+model too. Lookup tables are attached only on a unique key, so totals cannot be inflated; an average over customers counts each
+customer once, not once per order; rows without a match are counted and named. The accuracy sets have no such questions, so
+their scores did not change.
+
 The scorer became stricter here. One dev2 answer had been marked right although the query had only kept the rows with the right value
 and counted them; that no longer counts, and the question is now answered properly. The locked totals are the same under both scorers.
 

@@ -141,9 +141,10 @@ def merge(previous: str, text: str, profile: dict) -> str | None:
     return re.sub(r"\s+", " ", base).strip()
 
 
-def suggest(question: str, table: str, profile: dict, limit: int = 3) -> list[str]:
+def suggest(question: str, table: str, profile: dict, limit: int = 3, rules=None) -> list[str]:
     """Short next questions. Each has been tried: the rules understand it and it changes the answer."""
     from app.sql.generator import rule_based_sql
+    rules = rules or (lambda text: rule_based_sql(text, table, profile))
     q = question.lower()
     dims = [c for c in profile["column_profiles"] if c["semantic_type"] == "categorical" and 2 <= c.get("unique", 0) <= 12]
     free = [c for c in dims if not re.search(rf"\b{_spoken(c['name'])}\b|\b{re.escape(c['name'].lower().split('_')[-1])}\b", q)
@@ -160,10 +161,10 @@ def suggest(question: str, table: str, profile: dict, limit: int = 3) -> list[st
     ideas += [f"Only {c['top_values'][0]['value']}" for c in free[1:2] if c.get("top_values")]
     ideas += [f"By {c['name'].lower().replace('_', ' ')}" for c in free[1:3]]
     try:
-        seen, out = {rule_based_sql(question, table, profile)["sql"]}, []
+        seen, out = {(rules(question) or {}).get("sql")}, []
         for idea in ideas:
             full = merge(question, idea, profile) or (idea if " " in idea and "growth" in idea else None)
-            tried = rule_based_sql(full, table, profile) if full else None
+            tried = rules(full) if full else None
             if tried and not tried["notes"] and tried["sql"] not in seen:
                 seen.add(tried["sql"])
                 out.append(idea)
