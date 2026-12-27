@@ -114,7 +114,7 @@ flowchart LR
 ```
 
 * **LLM plans and explains; code computes.** SQL runs in DuckDB, models in scikit-learn — the LLM never invents a number.
-* **Schema-aware RAG.** Table, column, business-metric and past question→SQL chunks; hybrid dense + BM25 retrieval fused with Reciprocal Rank Fusion.
+* **Schema-aware RAG.** Table, column, business-metric and past question→SQL chunks; hybrid dense + BM25 retrieval fused with Reciprocal Rank Fusion, plus direct links from the question to columns.
 * **Safe SQL.** AST validation (read-only, one statement, allow-listed table/columns, no file functions) + DuckDB with external access disabled and a timeout.
 * **Bounded agents.** LangGraph with conditional edges; SQL repair at most twice, then an explicit failure.
 * **Grounded answers.** The Reviewer rejects any summary containing numbers that are not in the results.
@@ -129,8 +129,8 @@ From `eval/run_eval.py` on 32 labelled questions and the synthetic sample data (
 
 | | Result |
 |---|---|
-| Retrieval recall@5, 10-column tables — random / dense / BM25 / **hybrid** | 0.500 / 0.760 / 0.854 / **0.870** |
-| Retrieval recall@5, 80-column wide table — random / dense / **BM25** / hybrid | 0.062 / 0.568 / **0.735** / 0.652 |
+| Retrieval recall@5, 10-column tables — random / dense / BM25 / **hybrid** | 0.500 / 0.760 / 0.854 / **1.000** |
+| Retrieval recall@5, 80-column wide table — random / dense / BM25 / **hybrid** (retail questions, also used to design it) | 0.062 / 0.568 / 0.735 / **1.000** |
 | Text-to-SQL execution accuracy (rule-based, no LLM) | **100%** (32/32) |
 | Text-to-SQL result accuracy (rule-based, no LLM) | **100%** (32/32)¹ |
 | Same parser on 20 unseen questions about real public data | **65%** (13/20) |

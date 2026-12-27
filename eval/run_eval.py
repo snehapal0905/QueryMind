@@ -185,6 +185,13 @@ def main() -> None:
     print_sql("  Text-to-SQL, 10 columns", w["sql_narrow"])
     print_sql(f"  Text-to-SQL, {n_cols} columns", w["sql_wide"])
 
+    # The churn questions were not used to design the search, so they check it.
+    churn = [q for q in questions if q["dataset"] == "customer_churn.csv"]
+    churn_csv = wide_dir / "customer_churn.csv"
+    widen(pd.read_csv(ROOT / "datasets" / "sample_data" / "customer_churn.csv")).to_csv(churn_csv, index=False)
+    w["retrieval_wide_churn"] = eval_retrieval(churn, {"customer_churn.csv": ingest_file(db, churn_csv, "customer_churn.csv")})
+    print_retrieval(f"  Retrieval, {len(churn)} churn questions, 80 columns", w["retrieval_wide_churn"])
+
     if failures:
         print("\nMismatches:")
         for g, f in failures:

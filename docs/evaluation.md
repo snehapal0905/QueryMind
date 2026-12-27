@@ -20,17 +20,15 @@ hand-written gold SQL query and the columns a correct answer needs.
 | Random column ranking (exact expectation) | 0.500 | 0.200 | 0.422 |
 | Dense only (all-MiniLM-L6-v2) | 0.760 | 0.306 | 0.915 |
 | Sparse only (BM25) | 0.854 | **0.402** | **0.972** |
-| **Hybrid (RRF)** | **0.870** | 0.344 | **0.972** |
+| Hybrid, RRF only (before) | 0.870 | 0.344 | **0.972** |
+| **Hybrid with schema links** | **1.000** | 0.400 | 0.961 |
 
-Hybrid gives the best recall: dense search finds meaning ("money made" → revenue), BM25 finds
-exact names (`customer_segment`), and RRF keeps both. BM25 is more precise here because
-schema questions often repeat column names literally.
+Dense search finds meaning ("money made" → revenue), BM25 finds exact names (`customer_segment`), and schema links add the
+columns a question points at directly. See the wide-table test for why the links were needed.
 
 **Read these numbers against the random row.** Each demo table has only 10 columns, so a
-random ranking already puts half of the relevant columns in the top 5. Hybrid retrieval
-closes about 77% of the gap between random (0.50) and perfect (1.0). The 32-question set is
-small: one question moves recall by 1-3 points, so the hybrid-vs-BM25 gap (0.870 vs 0.854)
-is about one or two questions and is not statistically meaningful on its own.
+random ranking already puts half of the relevant columns in the top 5. The set is small (one question moves recall by 1-3
+points), and the retail questions were used to design the links, so 1.000 here is not a forecast for other data.
 
 ## Wide-table test (80 columns)
 
@@ -44,8 +42,9 @@ are unchanged, so the gold SQL gives the same answers. The 22 retail questions a
 |---|---|---|---|---|
 | Random (exact expectation) | 0.500 | 0.062 | 0.426 | 0.085 |
 | Dense only | 0.833 | 0.568 | 0.960 | 0.612 |
-| Sparse only (BM25) | 0.833 | **0.735** | 0.959 | **0.932** |
-| Hybrid (RRF) | **0.879** | 0.652 | 0.959 | 0.774 |
+| Sparse only (BM25) | 0.833 | 0.735 | 0.959 | 0.932 |
+| Hybrid, RRF only (before) | 0.879 | 0.652 | 0.959 | 0.774 |
+| **Hybrid with schema links** | **1.000** | **1.000** | 0.943 | **0.943** |
 
 | Text-to-SQL (rule-based) | 10 cols | 80 cols |
 |---|---|---|
@@ -54,7 +53,7 @@ are unchanged, so the gold SQL gives the same answers. The 22 retail questions a
 
 What this shows:
 * Every retriever is far above random on the wide table (0.06), so retrieval is doing real work.
-* **Hybrid is worse than BM25 alone on the wide table.** Dense embeddings rank look-alike
+* **RRF alone was worse than BM25 on the wide table.** Dense embeddings rank look-alike
   columns above the real ones: for *"Average unit price by product category"* dense returns
   `unit_price, unit_cost, list_price, cost_price, ...` and misses `product_category`;
   for *"How many orders per region?"* it prefers `region_manager` and `warehouse_region`.
@@ -64,8 +63,13 @@ What this shows:
   retrieved chunks, and the distractors did not change any answer. Retrieval quality matters
   most for the LLM generator, whose prompt is built from the retrieved chunks.
 
-Possible fixes, not yet implemented: weight BM25 above dense in the fusion, retrieve more
-candidates before cutting to the top 5, or add a cross-encoder re-ranker.
+**The fix: schema links** (`schema_links` in `app/rag/retrieval.py`). A column goes first when its whole name is said
+("region", so not `region_manager`), one of its values is said ("Electronics"), it is the date column and the question is about
+time, or the formula of the metric asked for uses it. Weighting BM25 above dense was tried first and did not help (0.629).
+
+The retail questions guided this design. The check is 10 churn questions on a churn table widened the same way, which were not
+used: recall@5 is 0.550 dense, 1.000 BM25, **0.600 with RRF only and 1.000 with links**. BM25 alone already gets those right,
+so they show that the links repair the fusion, not that they beat BM25 everywhere. A cross-encoder was not needed for this test.
 
 ## Text-to-SQL (rule-based generator, no LLM)
 

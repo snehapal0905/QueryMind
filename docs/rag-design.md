@@ -43,5 +43,7 @@ retrieved chunks and up to two similar past examples. The model must return JSON
 `{"sql", "explanation"}`. The SQL is never trusted: it goes through the validator.
 
 ## Measured results
-See [evaluation.md](evaluation.md): on 32 labelled questions hybrid retrieval reaches the
-best recall@5 (0.870 vs 0.760 dense-only and 0.854 BM25-only).
+4. **Schema links**: columns the question names in full, whose value it names, or that the metric it asks for uses, go first.
+   On an 80-column table RRF alone preferred look-alikes such as `region_manager`.
+
+See [evaluation.md](evaluation.md) for the measurements, including the wide-table test.
