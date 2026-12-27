@@ -142,6 +142,15 @@ def test_the_open_dataset_is_used_unless_another_is_named(client, retail, churn)
     assert used("check retail sales for problems", churn) == "retail_sales"
 
 
+def test_a_file_called_data_does_not_take_over(client, retail):
+    ds = client.post("/api/datasets/upload", files={"file": ("data.csv", b"city,n\nPune,1\nDelhi,2\n")}).json()
+    try:
+        assert "20,000 rows" in ask(client, "summarize the data", retail)[-2]["text"]
+        assert "2 rows" in ask(client, "summarize data.csv", retail)[-2]["text"]
+    finally:
+        client.delete(f"/api/datasets/{ds['id']}")
+
+
 @pytest.mark.parametrize("text, part", [
     ("hi", "Hello"), ("kya kya kar sakte ho", "You can ask for"), ("p-value ka matlab kya hai", "no real difference"),
     ("what is a p-value?", "no real difference"), ("mujhe is data ke baare mein batao", "20,000 rows"),

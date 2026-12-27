@@ -184,7 +184,10 @@ def value_conditions(q: str, cols: list[dict], skip: set[str]) -> list[str]:
         keep, drop = [], []
         for v in c.get("top_values", []):
             val = str(v["value"])
-            m = re.search(rf"\b{re.escape(val.lower())}s?(?!\w)", q) if len(val) > 2 else None
+            if len(val) > 2:  # "failed" also names the value Fail
+                m = re.search(rf"\b{re.escape(val.lower())}(?:s|ed)?(?!\w)", q)
+            else:  # "section B": a short value counts only right after its column's name
+                m = re.search(rf"\b{re.escape(c['name'].lower().split('_')[-1])}\s+{re.escape(val.lower())}(?!\w)", q)
             if m:
                 negated = re.search(r"\b(not|except|excluding|without|other than)\s+(the\s+|for\s+|in\s+)?$", q[:m.start()])
                 (drop if negated else keep).append("'" + val.replace("'", "''") + "'")

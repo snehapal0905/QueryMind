@@ -17,6 +17,7 @@ from app.rag.chunking import column_roles, infer_metrics
 from app.rag.embeddings import tokenize
 from app.sql.conditions import date_conditions, flag_condition, numeric_conditions, value_conditions
 from app.sql.conditions import stem as _stem
+from app.sql.phrasing import adapt, fix_spelling, not_understood, spelling_note, vocabulary
 
 SQL_SYSTEM = """You are QueryMind's SQL agent. Write ONE read-only DuckDB SQL query.
 Rules:
@@ -75,7 +76,7 @@ def _synonym(q: str, col: str) -> re.Match | None:
 
 UNITS = {"months", "month", "days", "years", "hours", "minutes", "usd", "eur", "inr", "pct", "kg", "cm", "km"}
 # Adding these up means nothing, so without a word like "total" the average is meant.
-_NOT_ADDITIVE = re.compile(r"(^|_)(unit_)?(price|rate|score|rating|age|discount|pct|percent|temperature|tenure|height|weight|speed)(_|$)")
+_NOT_ADDITIVE = re.compile(r"(^|_)(unit_)?(price|rate|score|rating|age|discount|pct|percent|temperature|tenure|height|weight|speed|marks?|attendance|gpa)(_|$)")
 _NOT_HANDLED = re.compile(r"\b(correlat\w*|percentile|standard deviation|variance|cumulative|running total|moving average|"
                           r"growth|month over month|year over year|if we|would|why|difference between)\b")
 
@@ -113,17 +114,35 @@ FLAG_VALUES ={"yes", "no", "true", "false", "1", "0", "y", "n"}
 
 def _entity_column(q: str, cols: list[dict]) -> tuple[str, str] | None:
     """Column for the thing being ranked ("top 10 customers", "which products"): name, then ID, then category."""
+    usable = [c["name"] for c in cols if c["semantic_type"] in {"identifier", "text", "categorical"}]
+    if re.match(r"\W*who(?:se)?\b", q) and re.search(r"highest|lowest|most|least|best|worst|biggest|top", q):
+        # "Who got the highest marks": one row per person
+        people = [c for c in usable if re.search(r"(^|_)name$", c.lower())] or [c for c in usable if re.search(r"(customer|client|user|student|employee)_?id$", c.lower())]
+        if people:
+            return people[0], _stem(re.sub(r"_?(name|id)$", "", people[0].lower())) or "name"
     m = re.search(rf"\b(?:(?:top|bottom|best|worst|which)\s+(?:(?:\d+|{'|'.join(WORD_NUM)})\s+)?|by |per |each )([a-z]+)", q)
     if not m or len(m.group(1)) < 3:
         return None
     noun = _stem(m.group(1))
-    usable = [c["name"] for c in cols if c["semantic_type"] in {"identifier", "text", "categorical"}]
     for wanted in (f"{noun}_name", noun, f"{noun}_id"):
         if match := next((c for c in usable if c.lower() == wanted), None):
             return match, noun
     match = next((c["name"] for c in cols if c["semantic_type"] == "categorical"
                   and noun in {_stem(w) for w in c["name"].lower().split("_")}), None)
     return (match, noun) if match else None
+
+
+_GENERIC = {"total", "average", "monthly", "yearly", "daily", "weekly", "number", "count", "value", "customer", "order", "unit"} | UNITS
+
+
+def _partly_named(q: str, numeric: list[str]) -> list[str]:
+    """"Average price" means unit_price when it is the only numeric column with that word."""
+    owners: dict[str, list[str]] = {}
+    for col in numeric:
+        for w in {_stem(w) for w in col.lower().split("_") if len(w) >= 4} - _GENERIC:
+            owners.setdefault(w, []).append(col)
+    found = [owners[w][0] for w in (_stem(t) for t in re.findall(r"[a-z]+", q)) if len(owners.get(w, [])) == 1]
+    return list(dict.fromkeys(found))
 
 
 def _example(numeric: list[str], dims: list[str]) -> str:
@@ -161,7 +180,8 @@ def _share_sql(table: str, measure: str, alias: str, group_dims: list[str], valu
 
 
 def rule_based_sql(question: str, table: str, profile: dict) -> dict:
-    q = question.lower()
+    question, spelling = fix_spelling(question, vocabulary(profile))
+    q = adapt(question, profile).lower()
     cols = profile["column_profiles"]
     metrics = {m["name"]: m["sql"] for m in infer_metrics(table, cols)}
     numeric = [c["name"] for c in cols if c["semantic_type"] == "numeric"]
@@ -177,6 +197,11 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     q, num_where, having, notes = numeric_conditions(q, numeric)
     q, date_where, many_periods, date_notes = date_conditions(q, table, dates)
     notes += date_notes + ([unsupported] if unsupported else [])
+    if spelling:
+        notes.append(spelling_note(spelling))
+    if unknown := [w for w in not_understood(q, profile) if w not in unsupported]:
+        notes.append("I did not find " + ", ".join(f"\"{w}\"" for w in unknown[:4]) + " in this data, so the answer leaves that out "
+                     "and may not be what you asked.")
     if NESTED.search(q):
         notes.append("This question has two steps (find the top group, then look inside it). Only a simple breakdown "
                      "is shown, so it may not answer the question.")
@@ -185,6 +210,9 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     # ---- measure
     measure, alias = "COUNT(*)", "row_count"
     mentioned_num = sorted((c for c in numeric if _mentions(q, toks, c)), key=lambda c: _position(q, c))
+    counting = re.search(r"\bhow many\b|\bnumber of\b|\bcount\b", q)
+    if not mentioned_num and not counting:
+        mentioned_num = _partly_named(q, numeric)
     quantity = column_roles(cols).get("quantity")
     names_group = any(_mentions(q, toks, d) for d in dims) or _entity_column(q, cols) is not None \
         or any(re.search(rf"\b{k}\b", q) for k in TIME_GRAINS)
@@ -207,9 +235,9 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
         before = [b for b in flags if _position(q, b) < rate_word.start()]
         flags = sorted(before, key=lambda b: -_position(q, b)) + [b for b in flags if b not in before]
     rate_col = flags[0] if flags else None
-    if re.search(r"average (order|transaction|basket) value|\baov\b", q) and "average_order_value" in metrics:
+    if re.search(r"(average|avg|mean|typical) (order|transaction|basket) (value|size|amount|worth)|\baov\b", q) and "average_order_value" in metrics:
         measure, alias = metrics["average_order_value"], "avg_order_value"
-    elif re.search(r"revenue|sales|money|income|earn|turnover", q) and "revenue" in metrics:
+    elif re.search(r"revenue|sales|money|income|earn|turnover|\bspend|\bhow much\b.*\b(sell|sold|make|made)\b", q) and "revenue" in metrics:
         measure, alias = metrics["revenue"], "revenue"
         if re.search(r"\b(average|avg|mean)\b", q):
             if any(re.search(rf"\b{k}\b", q) for k in TIME_GRAINS):
@@ -282,7 +310,7 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     select.append(f"{measure} AS {alias}")
 
     value_where = value_conditions(q, cols, {rate_col} if rate_measured else set())
-    if re.search(r"\b(than|versus|vs|compared?|difference)\b", q) and not group_dims:
+    if re.search(r"\b(than|versus|vs|compared?|difference)\b|\bor\b.*\b(more|less|most|least|higher|lower|better|worse)\b", q) and not group_dims:
         pair = next((w for w in value_where if " IN (" in w and " NOT " not in w), None)
         if pair:  # "higher on Fiber than on DSL": show both sides
             group_dims = [pair.split(" ")[0]]
@@ -298,7 +326,9 @@ def rule_based_sql(question: str, table: str, profile: dict) -> dict:
     where = value_where + flag_where + num_where + date_where + [f"{d} IS NOT NULL" for d in group_dims[:2]]
     m = limit_match
     limit = (int(m.group(1)) if m.group(1).isdigit() else WORD_NUM[m.group(1)]) if m else 50
-    if alias == "row_count" and not group_by and len(where) == 0 \
+    if alias == "row_count" and re.search(r"\bhow much\b|\b(average|avg|mean|median|percent\w*)\b", q) and not SHARE.search(q):
+        notes.append("I could not tell which column to calculate, so this only counts rows.")
+    elif alias == "row_count" and not group_by and len(where) == 0 \
             and not re.search(r"how many|number|count|rows|records|total|size", q):
         notes.append("I could not match this question to the columns in your data, so this is only the row count. "
                      "Try naming a column, for example \"" + _example(numeric, dims) + "\".")

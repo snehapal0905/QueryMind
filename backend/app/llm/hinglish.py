@@ -9,7 +9,7 @@ import re
 
 # Words that are Hindi and not also English words or likely column values.
 _CLEAR = re.compile(r"\b(kya|kitn[aei]|kitney|sabse|dikhao|dikha|batao|bata|bana[od]?|banao|banado|karo|kardo|kyu|kyun|kyon|hai|hain|"
-                    r"zyada|jyada|jyaada|zyaada|hisaab|hisab|mein|mujhe|mera|mere|meri|kaun|kaunsa|kaunse|konsa|konse|kaunsi|konsi|kis|kiska|kiski|"
+                    r"zyada|jyada|jyaada|zyaada|hisaab|hisab|mein|mujhe|mera|mere|meri|kaun|kaunsa|kaunse|konsa|konse|kaunsi|konsi|kis|kiska|kiski|kiske|kisne|"
                     r"har|ausat|mahin[ae]|saal|pichl[ae]|agl[ae]|gir[ai]?|gaya|gayi|gaye|badha|badhi|badh|chahiye|nikalo|karke|kaise|wala|wale|saaf|"
                     r"theek|thik|bikri|kamai|grahak|tulna|galti|dikkat|raha|rahe|rahi|unka|jinka|baare|karna|jinke|jinki|wise)\b", re.I)
 
@@ -22,6 +22,10 @@ _STEPS: list[tuple[str, str]] = [
     (r"\b(?:zyada\s+(?:hua|hui|hue)|badh\s+gay[aie]|badh[aei])\b", "increased"),
     (r"\b(?:kyu|kyun|kyon|kis\s+wajah\s+se)\b", "why"),
     (r"\b(?:kitn[aei]\s+(?:percent|pratishat|%))\b", "what percentage of"),
+    # leaving: "chhod ke chale gaye", "chhodte hai"
+    (r"\b(?:chh?o[dr]|chh?hod)\s*(?:ke|kar|kr)?\s*(?:chal[aei]\s+)?(?:gay[aie]|diya|di|chuke)\b|\bchal[aei]\s+gay[aie]\b", "left"),
+    (r"\bchh?o[dr](?:te|ta|ti|enge|ne|na)\b", "leave"),
+    (r"\bba(?:c+h+)+[aeo]n?\b", "students"),
     (r"\bkitn[ei]\s+(?:log|grahak)\b", "how many customers"),
     (r"\bkitn[ei]\b", "how many"),
     (r"\b(?:total\s+)?kitn?a\b", "total"),
@@ -41,7 +45,8 @@ _STEPS: list[tuple[str, str]] = [
 ]
 _FILLER = re.compile(r"\b(?:ka|ki|ke|ko|kaa|hai|hain|tha|thi|the|h|mein|me|mai|se|ne|to|toh|bhi|hi|mera|mere|meri|mujhe|humara|hamara|hamare|apna|"
                      r"kya|kar|karo|kardo|karke|karna|chahiye|zara|jara|please|plz|bhai|yaar|yr|ekdum|ekdam|ho|hua|hui|hue|gaya|gayi|gaye|raha|rahe|rahi|"
-                     r"liye|wala|wale|wali|aa|aaya|aayi|aata|aati|hota|hoti|hote|hoga|hogi|honge|show)\b", re.I)
+                     r"liye|wala|wale|wali|aa|aaya|aayi|aata|aati|hota|hoti|hote|hoga|hogi|honge|karte|karta|karti|kiya|kiye|"
+                     r"liya|diya|diye|aaye|aate|mila|mile|milta|milti|wo|woh|jo|hum|humne|abhi|tak|show)\b", re.I)
 
 
 def is_hinglish(text: str) -> bool:
@@ -55,6 +60,8 @@ def to_english(text: str) -> str:
     t = " " + text.strip().rstrip("?.!। ") + " "
     for pattern, new in _STEPS:
         t = re.sub(pattern, new, t, flags=re.I)
+    if re.search(r"\bkis(?:k[aei]|ne)\b", t, re.I):  # "science me highest number kiske aaye"
+        t = " who has" + re.sub(r"\bkis(?:k[aei]|ne)\b", " ", t, flags=re.I)
     groups: list[str] = []
 
     def by(m: re.Match) -> str:

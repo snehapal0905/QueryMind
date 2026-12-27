@@ -1,0 +1,182 @@
+[
+ {
+  "id": "d01",
+  "kind": "en",
+  "question": "whats our total sales",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)), 0) FROM retail_sales"
+ },
+ {
+  "id": "d02",
+  "kind": "en",
+  "question": "which category makes us the most money",
+  "gold": "SELECT product_category FROM retail_sales  GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) DESC LIMIT 1"
+ },
+ {
+  "id": "d03",
+  "kind": "en",
+  "question": "how much did we sell in march 2024",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)), 0) FROM retail_sales WHERE strftime(order_date,'%Y-%m')='2024-03'"
+ },
+ {
+  "id": "d04",
+  "kind": "en",
+  "question": "do people use UPI or Card more?",
+  "gold": "SELECT payment_method FROM retail_sales WHERE payment_method IN ('UPI','Card') GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1"
+ },
+ {
+  "id": "d05",
+  "kind": "en",
+  "question": "how many orders came from the south",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM retail_sales WHERE region='South'"
+ },
+ {
+  "id": "d06",
+  "kind": "en",
+  "question": "who are our biggest spending customers, just the top one",
+  "gold": "SELECT customer_id FROM retail_sales  GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) DESC LIMIT 1"
+ },
+ {
+  "id": "d07",
+  "kind": "en",
+  "question": "average order size in rupees for Premium people",
+  "gold": "SELECT ROUND(AVG(quantity*unit_price*(1-discount)), 0) FROM retail_sales WHERE customer_segment='Premium'"
+ },
+ {
+  "id": "d08",
+  "kind": "en",
+  "question": "how many people left us",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM customer_churn WHERE churn='Yes'"
+ },
+ {
+  "id": "d09",
+  "kind": "en",
+  "question": "which internet service do most customers have",
+  "gold": "SELECT internet_service FROM customer_churn  GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1"
+ },
+ {
+  "id": "d10",
+  "kind": "en",
+  "question": "how many customers are still with us",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM customer_churn WHERE churn='No'"
+ },
+ {
+  "id": "d11",
+  "kind": "en",
+  "question": "what is the avg bill per month for women",
+  "gold": "SELECT ROUND(AVG(monthly_charges), 2) FROM customer_churn WHERE gender='Female'"
+ },
+ {
+  "id": "d12",
+  "kind": "en",
+  "question": "are men or women more likely to churn",
+  "gold": "SELECT gender FROM customer_churn  GROUP BY 1 ORDER BY AVG(CASE WHEN churn='Yes' THEN 1 ELSE 0 END) DESC LIMIT 1"
+ },
+ {
+  "id": "d13",
+  "kind": "en",
+  "question": "who got the highest marks in maths",
+  "gold": "SELECT \"Student Name\" FROM student_marks ORDER BY \"Maths Marks\" DESC LIMIT 1"
+ },
+ {
+  "id": "d14",
+  "kind": "en",
+  "question": "how many students failed",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM student_marks WHERE Result='Fail'"
+ },
+ {
+  "id": "d15",
+  "kind": "en",
+  "question": "average attendance of section B",
+  "gold": "SELECT ROUND(AVG(\"Attendance %\"), 1) FROM student_marks WHERE Section='B'"
+ },
+ {
+  "id": "d16",
+  "kind": "hi",
+  "question": "sabse zyada bikri kaunse region me hui",
+  "gold": "SELECT region FROM retail_sales  GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) DESC LIMIT 1"
+ },
+ {
+  "id": "d17",
+  "kind": "hi",
+  "question": "total kitne orders hai",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM retail_sales"
+ },
+ {
+  "id": "d18",
+  "kind": "hi",
+  "question": "2023 me kitni kamai hui",
+  "gold": "SELECT ROUND(SUM(quantity*unit_price*(1-discount)), 0) FROM retail_sales WHERE year(order_date)=2023"
+ },
+ {
+  "id": "d19",
+  "kind": "hi",
+  "question": "sabse kam kamai kis category se hoti hai",
+  "gold": "SELECT product_category FROM retail_sales  GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) ASC LIMIT 1"
+ },
+ {
+  "id": "d20",
+  "kind": "hi",
+  "question": "UPI se kitne log payment karte hai",
+  "gold": "SELECT ROUND(COUNT(DISTINCT customer_id), 0) FROM retail_sales WHERE payment_method='UPI'"
+ },
+ {
+  "id": "d21",
+  "kind": "hi",
+  "question": "electronics ka average price kya hai",
+  "gold": "SELECT ROUND(AVG(unit_price), 2) FROM retail_sales WHERE product_category='Electronics'"
+ },
+ {
+  "id": "d22",
+  "kind": "hi",
+  "question": "kitne customer chhod ke chale gaye",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM customer_churn WHERE churn='Yes'"
+ },
+ {
+  "id": "d23",
+  "kind": "hi",
+  "question": "fiber wale customers ka average monthly charge batao",
+  "gold": "SELECT ROUND(AVG(monthly_charges), 2) FROM customer_churn WHERE internet_service='Fiber'"
+ },
+ {
+  "id": "d24",
+  "kind": "hi",
+  "question": "kaunse contract wale sabse zyada chhodte hai",
+  "gold": "SELECT contract FROM customer_churn  GROUP BY 1 ORDER BY AVG(CASE WHEN churn='Yes' THEN 1 ELSE 0 END) DESC LIMIT 1"
+ },
+ {
+  "id": "d25",
+  "kind": "hi",
+  "question": "kitne bachche fail hue",
+  "gold": "SELECT ROUND(COUNT(*), 0) FROM student_marks WHERE Result='Fail'"
+ },
+ {
+  "id": "d26",
+  "kind": "hi",
+  "question": "science me sabse zyada number kiske aaye",
+  "gold": "SELECT \"Student Name\" FROM student_marks ORDER BY \"Science Marks\" DESC LIMIT 1"
+ },
+ {
+  "id": "d27",
+  "kind": "typo",
+  "question": "wich regoin has highst revenue",
+  "gold": "SELECT region FROM retail_sales  GROUP BY 1 ORDER BY SUM(quantity*unit_price*(1-discount)) DESC LIMIT 1"
+ },
+ {
+  "id": "d28",
+  "kind": "typo",
+  "question": "averge monthly chrges by contrct, highest one",
+  "gold": "SELECT contract FROM customer_churn  GROUP BY 1 ORDER BY AVG(monthly_charges) DESC LIMIT 1"
+ },
+ {
+  "id": "d29",
+  "kind": "none",
+  "question": "what is our profit margin by region",
+  "gold": null
+ },
+ {
+  "id": "d30",
+  "kind": "none",
+  "question": "which salesperson performed best",
+  "gold": null
+ }
+]

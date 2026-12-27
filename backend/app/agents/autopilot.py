@@ -35,6 +35,7 @@ from app.llm.client import LLMUnavailable, rules_only
 from app.llm.hinglish import to_english
 from app.agents import everyday
 from app.services import catalog, preferences
+from app.sql import phrasing
 
 BUILTIN = "builtin"
 
@@ -398,14 +399,20 @@ def _pick_dataset(db: Session, text: str, open_id: int | None = None):
     """The dataset whose name, columns and values share most words with the question. The one open in the app wins
     unless another fits clearly better; newest on a tie."""
     from app.rag.embeddings import tokenize
-    words = {w.rstrip("s") for w in tokenize(text)}
-    if "average order value" not in text.lower():  # a metric of its own; elsewhere "average" says nothing about the dataset
-        words -= {"average"}
+    # Words that say nothing about the dataset. "Average order value" is a metric of its own.
+    generic = {"total", "number", "count", "month", "monthly"} | (set() if "average order value" in text.lower() else {"average"})
+    # "Summarize the data" does not name an upload called data.csv; "summarize data.csv" does.
+    generic |= {w for w in ("data", "dataset", "file", "table", "sheet") if not re.search(rf"\b{w}\.(?:csv|xlsx?|json|parquet)\b", text.lower())}
     years = set(re.findall(r"\b(?:19|20)\d\d\b", text))
     best, score = None, -1
     for name, ds in catalog.tables(db).items():
         cols = catalog.columns(ds)
+        adapted = phrasing.adapt(text, ds.profile)
+        words = {w.rstrip("s") for w in tokenize(adapted)} - generic
         vocab = {w.rstrip("s") for c in cols for w in tokenize(c["name"])}
+        # A value such as UPI or Electronics is strong evidence; "yes", "no" and numbers are not.
+        values = {w.rstrip("s") for c in cols for v in c.get("top_values", []) for w in tokenize(str(v["value"])) if len(w) > 2 and not w.isdigit()}
+        values -= {"yes", "true", "false", "new", "one", "two", "year", "other"} | vocab
         vocab |= {w.rstrip("s") for c in cols for v in c.get("top_values", []) for w in tokenize(str(v["value"]))}
         vocab |= {m for x in tools.data.infer_metrics(name, cols) for m in tokenize(x["name"])}
         parts = {w.rstrip("s") for w in tokenize(name)}
@@ -414,9 +421,9 @@ def _pick_dataset(db: Session, text: str, open_id: int | None = None):
             named *= len(words & parts) / max(1, len(parts))
         covered = {str(y) for c in cols if c["semantic_type"] == "datetime" and c.get("min")
                    for y in range(int(c["min"][:4]), int(c["max"][:4]) + 1)}
-        timed = bool(covered) and bool(re.search(r"\b(day|week|month|quarter|year|daily|weekly|monthly|yearly|when|trend)\b", text.lower()))
-        near = sum(any(v.startswith(w) for v in vocab) for w in words - vocab if len(w) >= 5)  # "weigh" for weight
-        total = len(words & vocab) + near + named + 2 * len(years & covered) + 2 * timed + 2 * (ds.id == open_id)
+        timed = bool(covered) and bool(re.search(r"\b(day|week|month|quarter|year|daily|weekly|monthly|yearly|when|trend)\b", adapted.lower()))
+        near = sum(any(v.startswith(w) or len(v) >= 4 and w.startswith(v) for v in vocab) for w in words - vocab if len(w) >= 5)  # "weigh" for weight
+        total = len(words & vocab) + 2 * len(words & values) + near + named + 2 * len(years & covered) + 2 * timed + 2 * (ds.id == open_id)
         total += 0.5 * named / (3 * max(1, len(set(tokenize(name)))))  # "retail sales" means retail_sales, not retail_sales_clean
         if total > score:
             best, score = (name, ds), total
@@ -467,6 +474,7 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
     from app.services import agent_service
     yield run._status("running")
     said, text = text.lower(), to_english(text)
+    text, spelling = phrasing.fix_spelling(text, set().union(*(phrasing.vocabulary(d.profile) for d in catalog.tables(run.db).values())))
     picked, q = _pick_dataset(run.db, text, open_id), text.lower()
     if picked is None:
         yield run._emit({"type": "message", "text": "Load a dataset first (Datasets page), then ask again.", "unsupported": []})
@@ -577,7 +585,10 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         msg = ins.get("summary") or "I could not answer that."
         if len(catalog.tables(run.db)) > 1:
             msg += f"\n\n*From {name}.*"
-        msg += "".join(f"\n\n> {n}" for n in ins.get("notes") or [])
+        if final and final.get("explanation"):
+            msg += f"\n\n*How I read it: {final['explanation']}*"
+        notes = ([phrasing.spelling_note(spelling)] if spelling else []) + (ins.get("notes") or [])
+        msg += "".join(f"\n\n> {n}" for n in notes)
         if prefs.teach and final:
             msg += f"\n\n**How it works:** {_explain_sql(final['sql'])}"
         yield run._emit({"type": "message", "text": msg, "unsupported": []})

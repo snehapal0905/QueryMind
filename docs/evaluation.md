@@ -115,6 +115,32 @@ General causes fixed: rates rounded to two decimals, `tenure` not matched to `te
 churned" not read as a filter, shares with a condition, "age" found inside "average", and true/false columns that
 never matched because of upper case.
 
+## Everyday wording, Hinglish and typos
+
+`eval/make_accuracy_set.py` holds 60 questions with gold SQL, written before the parser was run on them: 30 **dev**
+questions used to find problems and 30 **locked** ones used only for scoring. Both cover English, Hinglish, typos, and
+questions the data cannot answer (a good reply says so). They use the two samples and a small student-marks file.
+Scoring is stricter than above: for "which ...", the right value must be the first one named.
+
+| Built-in mode | Right | Wrong, with a warning | Wrong, no warning |
+|---|---|---|---|
+| Dev, before | 11/30 | 2 | 17 |
+| Dev, after | 29/30 | 0 | 1 |
+| **Locked, before** | **12/30** | 5 | 13 |
+| **Locked, after** | **18/30** | 6 | 6 |
+
+Quote the locked row. The dev row was tuned against. The same author wrote both sets, so real users will probably score
+lower than 60%, and 30 questions is a small sample. The locked failures were not read; if they ever are, write a new set.
+
+What changed (`app/sql/phrasing.py`): spelling is corrected towards words in the data and reported; everyday words map to
+the data's own values ("women", "left us"); words nothing accounts for are named in a note; each answer shows how the
+question was read; and a value such as UPI now counts more than a word like "total" when choosing the dataset.
+
+```bash
+python eval/run_accuracy.py --set dev      # lists the failures
+python eval/run_accuracy.py --set locked   # totals only
+```
+
 ## Agent with local models
 
 8 questions, most of them beyond the parser (`eval/run_agent_eval.py`), on a 12-thread laptop CPU without a GPU:
