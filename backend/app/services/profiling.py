@@ -5,6 +5,8 @@ ML agent's choice of features/targets.
 """
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -21,6 +23,8 @@ def semantic_type(series: pd.Series, name: str) -> str:
         return "boolean"
     if lname == "id" or lname.endswith(("_id", "uuid")) or (lname.endswith(ID_HINTS) and nunique > 0.5 * n):
         return "identifier"
+    if re.search(r"(?:^|_)(?:invoice|order|bill|receipt|transaction|customer|client|account)_?(?:no|num|number)$", lname) and nunique > 100:
+        return "identifier"  # a few low numbers would be "the customer's 3rd order"
     if pd.api.types.is_numeric_dtype(series):
         if nunique == 2 and set(series.dropna().unique()) <= {0, 1, 2}:  # not a fee of 45000 or 50000
             return "boolean"

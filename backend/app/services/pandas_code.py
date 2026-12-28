@@ -19,12 +19,14 @@ _PERIOD = {"DAY": "D", "WEEK": "W", "MONTH": "M", "QUARTER": "Q", "YEAR": "Y"}
 
 
 def read_line(file: str, profile: dict) -> str:
-    dates = [c["name"] for c in profile["column_profiles"] if c["semantic_type"] == "datetime"]
+    names = profile.get("original_names") or {}
+    dates = [names.get(c["name"], c["name"]) for c in profile["column_profiles"] if c["semantic_type"] == "datetime"]
     kind = file.rsplit(".", 1)[-1].lower()
     if kind == "parquet":
         return f"df = pd.read_parquet({file!r})"
     call = "read_excel" if kind in {"xlsx", "xls", "xlsm"} else "read_csv"
-    return f"df = pd.{call}({file!r}" + (f", parse_dates={dates!r}" if dates else "") + ")"
+    return f"df = pd.{call}({file!r}" + (f", parse_dates={dates!r}" if dates else "") + ")" \
+        + (f"\ndf = df.rename(columns={ {old: new for new, old in names.items()}!r})" if names else "")
 
 
 def _header(file: str, profile: dict, imports: list[str]) -> list[str]:

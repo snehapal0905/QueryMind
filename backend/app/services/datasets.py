@@ -55,7 +55,8 @@ def ingest_file(db: Session, src_path: Path, file_name: str, project_id: int | N
     if df.empty or len(df.columns) == 0:
         raise DatasetError("File has no rows or columns.")
 
-    profile = {**profile_dataframe(df), "read_notes": notes}
+    original = df.attrs.pop("original_names", {})
+    profile = {**profile_dataframe(df), "read_notes": notes, "original_names": original}
     table = data_engine.safe_table_name(file_name)
     dataset = Dataset(project_id=project.id, file_name=file_name, table_name=table, file_path="",
                       rows=len(df), columns=len(df.columns), profile=profile)

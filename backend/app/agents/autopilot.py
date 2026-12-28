@@ -41,6 +41,7 @@ from app.sql.generator import rule_based_sql
 import pandas as pd
 
 from app.services import catalog, new_column, pandas_code, prepare, preferences
+from app.services.names import spaced
 from app.sql import phrasing
 
 BUILTIN = "builtin"
@@ -663,6 +664,8 @@ def _builtin(run: Run, text: str, open_id: int | None = None) -> Iterator[dict]:
         yield run._status("idle")
         return
     name, ds = picked
+    text, said = (spaced(x, [c["name"] for c in catalog.columns(ds)]) for x in (text, said))  # "UnitPrice" for unit_price
+    q = text.lower()
     column = new_column.parse(said, catalog.columns(ds), pd.read_parquet(ds.file_path) if re.search(r"\binto\b|\bat\b", said) else None) if own else None
     talk = (column if isinstance(column, str) else None) or _code_for(run, said, text, name, ds)
     changes = prepare.parse(said, name, ds.profile) if column is None and talk is None and not continued else None

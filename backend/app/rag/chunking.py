@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from app.services.names import split_name
+
 
 @dataclass
 class Chunk:
@@ -29,7 +31,7 @@ ROLE_PATTERNS = {
     "discount": r"(^|_)discount($|_)",
     "cost": r"(^|_)cost($|_)",
     "customer": r"(^|_)(customer|client|user)_?id($|_)",
-    "order": r"(^|_)(order|transaction|invoice)_?id($|_)",
+    "order": r"(^|_)(order|transaction|invoice|bill|receipt)_?(id|no|num|number)($|_)",
 }
 
 
@@ -37,7 +39,9 @@ def column_roles(columns: list[dict]) -> dict[str, str]:
     roles: dict[str, str] = {}
     for c in columns:
         for role, pat in ROLE_PATTERNS.items():
-            if role not in roles and re.search(pat, c["name"].lower()):
+            if role not in roles and re.search(pat, split_name(c["name"]).lower()):
+                if role == "order" and c["semantic_type"] == "numeric" and not re.search(r"id$", c["name"].lower()):
+                    continue
                 if role in {"quantity", "price", "amount", "discount", "cost"} and c["semantic_type"] != "numeric":
                     continue
                 roles[role] = c["name"]

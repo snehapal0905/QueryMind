@@ -22,6 +22,7 @@ import pyarrow as pa
 
 from app.config import settings
 from app.services import tidy
+from app.services.names import split_name
 
 ALLOWED_EXTENSIONS = {".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xlsx", ".xls", ".parquet"}
 
@@ -45,11 +46,11 @@ def safe_table_name(file_name: str) -> str:
 
 
 def safe_column_names(columns) -> list[str]:
-    """Names that work unquoted in SQL and pandas: "Total Sales ($)" -> "Total_Sales", "order" -> "order_"."""
+    """Names that work unquoted in SQL and pandas: "Total Sales ($)" -> "Total_Sales", "UnitPrice" -> "Unit_Price", "order" -> "order_"."""
     out: list[str] = []
     seen: set[str] = set()
     for i, col in enumerate(columns):
-        name = re.sub(r"\W+", "_", str(col).strip())
+        name = re.sub(r"\W+", "_", split_name(str(col).strip()))
         if name != str(col).strip():  # only tidy underscores we introduced
             name = re.sub(r"_+", "_", name).strip("_")
         name = name or f"col_{i}"
@@ -105,8 +106,13 @@ def read_file(path: Path, notes: list[str] | None = None, sheet: str | None = No
     else:
         raise ValueError(f"Unsupported file type: {ext}")
     semicolon = df.attrs.pop("semicolon", False)
+    written = [str(c) for c in df.columns]
     df.columns = safe_column_names(df.columns)
-    return tidy.dates_only(df, notes) if ext == ".parquet" else tidy.tidy(df, notes, semicolon)
+    names = dict(zip(df.columns, written))
+    out = tidy.dates_only(df, notes) if ext == ".parquet" else tidy.tidy(df, notes, semicolon)
+    # Code for the person's own file needs the names as they are in that file.
+    out.attrs["original_names"] = {c: names[c] for c in out.columns if names.get(c, c) != c}
+    return out
 
 
 def to_parquet(df: pd.DataFrame, dest: Path) -> Path:
